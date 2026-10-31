@@ -22,7 +22,7 @@ def test_cli_writes_label_and_reports_and_debug_figures(tmp_path):
     proc = cli(SAMPLE, "-o", out, "--debug", "--baseline")
     assert proc.returncode == 0, proc.stderr
     label = cv2.imread(str(out / "unrolled_label.png"))
-    assert label is not None and label.shape[1] > 3 * label.shape[0]
+    assert label is not None and label.shape[1] > 2 * label.shape[0]
     assert cv2.imread(str(out / "baseline_label.png")) is not None
     report = json.loads((out / "report.json").read_text(encoding="utf-8"))
     assert report["geometry"]["topology"] == "closed loop"

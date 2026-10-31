@@ -59,6 +59,9 @@ class Silhouette:
     band: tuple[int, int]            # first and last row of the silhouette band
     residual_px: tuple[float, float]  # RMS of the edge points about each line
     bow_px: tuple[float, float] = (math.nan, math.nan)  # quadratic bend of each edge over the band (sagitta)
+    straight: tuple[int, int] = (0, 0)  # the band before its 3% trim: where the silhouettes leave their lines
+    base_row: int = 0                # below the band, the first row where both silhouettes turn inward (else straight[1])
+    end_row: int | None = None       # straight[1] when the body ends outright there (both silhouettes vanish), else None
 
     @property
     def mid_row(self) -> float:
@@ -312,6 +315,19 @@ def _refine(blurred: np.ndarray, pair: dict) -> tuple[Silhouette, list[np.ndarra
     if not run.any():
         return Silhouette(Line(aL, bL), Line(aR, bR), (0, 0), (math.nan, math.nan)), []
     y0, y1 = rows[run][[0, -1]]
+    straight = (int(y0), int(y1))
+    # The label-rows fallback: below the band, where both silhouettes visibly turn inward at the base
+    inward = (xL - (aL * rows + bL) > C.ON_LINE_PX) & (aR * rows + bR - xR > C.ON_LINE_PX)
+    turned = np.flatnonzero(smooth_ok(inward) & inward & (rows > y1))
+    base_row = int(rows[turned[0]]) if len(turned) else int(y1)
+    # Does the body end outright where the straight run ends? Yes when both silhouettes are gone (no edge left
+    # on either line, against their strength in the band) within one band window below it: a body over a plain
+    # floor. Edges that only fade, against a table, keep going, so the run's end there is just low contrast.
+    strength = [_strength_on_line(gx, rows, a, b) for a, b in ((aL, bL), (aR, bR))]
+    in_run = (rows >= y0) & (rows <= y1)
+    lost = np.logical_and(*(s < C.EDGE_LOST_FRAC * np.median(s[in_run]) for s in strength))
+    gone = np.flatnonzero(smooth_ok(lost) & lost & (rows > y1))
+    end_row = int(y1) if len(gone) and rows[gone[0]] - y1 <= win_len else None
     trim = int(C.BAND_TRIM * (y1 - y0))
     y0, y1 = y0 + trim, y1 - trim
     inside = (rows >= y0) & (rows <= y1)
@@ -321,7 +337,19 @@ def _refine(blurred: np.ndarray, pair: dict) -> tuple[Silhouette, list[np.ndarra
     aR, bR, sR = _robust_line(rows[onR & inside], xR[onR & inside])
     points = [np.stack([xs[inside & ~np.isnan(xs)], rows[inside & ~np.isnan(xs)]], 1) for xs in (xL, xR)]
     bows = tuple(_bow(p) for p in points)
-    return Silhouette(Line(aL, bL), Line(aR, bR), (int(y0), int(y1)), (sL, sR), bows), points
+    return Silhouette(Line(aL, bL), Line(aR, bR), (int(y0), int(y1)), (sL, sR), bows, straight, base_row,
+                      end_row), points
+
+
+def _strength_on_line(gx: np.ndarray, rows: np.ndarray, a: float, b: float) -> np.ndarray:
+    """Per row, the largest |gx| within ON_LINE_PX of the line x = a*y + b (0 off the image)."""
+    reach = int(math.ceil(C.ON_LINE_PX))
+    out = np.zeros(len(rows))
+    for k, y in enumerate(rows):
+        x = int(round(a * y + b))
+        if reach <= x < gx.shape[1] - reach:
+            out[k] = np.abs(gx[y, x - reach:x + reach + 1]).max()
+    return out
 
 
 def _bow(points: np.ndarray) -> float:

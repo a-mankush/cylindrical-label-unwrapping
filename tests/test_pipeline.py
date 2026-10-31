@@ -123,7 +123,7 @@ def test_label_is_a_closed_loop_with_all_4_views_placed_in_order(sample_result):
 
     label = sample_result.label
     assert label.ndim == 3 and label.dtype == np.uint8
-    assert label.shape[1] > 3 * label.shape[0]      # 360 deg around, the body's height down
+    assert label.shape[1] > 2 * label.shape[0]      # 360 deg around (2 pi radii), the body (about 2.3 radii) down
     covered = label.reshape(-1, label.shape[1], 3).max(axis=(0, 2)) > 0
     assert covered.all()                            # every angle comes from some view
 
@@ -217,3 +217,45 @@ def test_a_failed_last_to_first_pair_gives_an_open_strip_cropped_to_360_deg_and_
     assert label.shape[1] == pytest.approx(2 * np.pi * report["geometry"]["px_per_radian"], abs=1)
     covered = label.max(axis=(0, 2)) > 0
     assert covered.all()
+
+
+# ---------------------------------------------------------------- label rows
+def test_label_rows_run_over_the_whole_body_of_the_synthetic_cylinder_and_no_further():
+    """Synthetic scene: the body is h_label in [-0.06, 1.65], under a narrower lid and over a plain floor (A9).
+
+    Both ends to within 0.04 radii: where the body's rim ellipse meets a silhouette it is vertical for a few
+    rows, so the silhouettes themselves can't place a sharp end of the body closer (about 6 rows at scale 0.5).
+    Without the label-rows step the range missed 0.08 radii at the top and 0.17 at the bottom."""
+    views, truth = synthetic.render(taper_deg=0.0, scale=0.5)
+    report = run(views).report()
+    top, bottom = (h + truth.views[0].h_offset for h in report["geometry"]["h_range_radii"])   # view 1 -> scene h
+    body_top, body_bottom = synthetic.BODY
+    assert top == pytest.approx(body_top, abs=0.04)
+    assert bottom == pytest.approx(body_bottom, abs=0.04)
+    assert report["geometry"]["h_range_source"] == "overlap agreement"
+
+
+def test_label_rows_on_the_sample_run_from_the_lid_to_the_base_rounding(sample_result):
+    """Read off view 1's undistorted image down its axis (cam_1, x = 1070-1150): the magenta lid ends at row
+    712, then a plain pale band of the body; the print's top border is rows 785-800, its bottom border
+    1588-1605, then a plain white band down to about 1640, where the base starts to round into its shadow
+    (Reviewed by eye: both borders in, lid and base rounding out)."""
+    top, bottom = sample_result.report()["views"][0]["label_rows_on_axis"]
+    assert 712 <= top <= 785
+    assert 1606 <= bottom <= 1650
+
+
+def test_views_that_agree_on_no_common_h_range_fall_back_to_the_silhouette_band_with_a_warning():
+    """Opposite vertical brightness ramps on consecutive views (+-150% of H) make every pair differ by
+    more than 15% a few percent of H away from the centre row, far less than half the body; alignment and
+    the silhouettes don't depend on brightness, so the run otherwise succeeds."""
+    views, truth = synthetic.render(taper_deg=0.0, scale=0.5)
+    rows = np.arange(views[0].shape[0], dtype=np.float32)[:, None, None]
+    ramp = 1.5 * (rows - views[0].shape[0] / 2) / views[0].shape[0]
+    ramped = [np.clip(v * (1 + (1 if k % 2 else -1) * ramp), 0, 255).astype(np.uint8) for k, v in enumerate(views)]
+    report = run(ramped).report()
+    assert report["geometry"]["h_range_source"] == "silhouette band"
+    assert any("no common h range" in w["message"] for w in report["warnings"])
+    top, bottom = (h + truth.views[0].h_offset for h in report["geometry"]["h_range_radii"])
+    # inside the body (to the silhouettes' 0.04 radii, as above) and never empty
+    assert synthetic.BODY[0] - 0.04 < top < bottom < synthetic.BODY[1] + 0.04

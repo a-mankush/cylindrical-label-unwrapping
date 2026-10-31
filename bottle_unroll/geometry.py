@@ -45,6 +45,7 @@ from .unroll import unroll
 STAGE = "solve_geometry"
 CLOSED_LOOP, OPEN_STRIP = "closed loop", "open strip"
 FORWARD, REVERSED = "forward", "reversed"
+OVERLAP_AGREEMENT, SILHOUETTE_BAND = "overlap agreement", "silhouette band"
 
 
 @dataclass(frozen=True)
@@ -79,6 +80,7 @@ class Geometry:
     line_bow_px: list[float] = field(default_factory=list)   # per view: sagitta of the print's lines over +-45 deg
     topology: str = CLOSED_LOOP
     phi_start: float = 0.0                 # label angle of the first column: view 1's centre, or the open strip's crop
+    h_range_source: str = OVERLAP_AGREEMENT
     warnings: list[Warning] = field(default_factory=list)
     aligned_views: list[np.ndarray] = field(default_factory=list, repr=False)   # the unrolls the pairs were fitted on
 
@@ -150,13 +152,9 @@ def solve_geometry(located: Located) -> Geometry:
         warnings.append(Warning(STAGE, f"the last-to-first pair fails the geometry checks ({wrap_failure[0]}); "
                                        f"the label is an open strip cropped to 360 deg", wrap_failure[1]))
 
-    bands = aligned.bands
-    tops = [alpha * h0 + beta for (alpha, beta), (h0, _) in zip(height_maps, bands)]
-    bottoms = [alpha * h1 + beta for (alpha, beta), (_, h1) in zip(height_maps, bands)]
-    h_range = (max(tops), min(bottoms))
-    if h_range[1] <= h_range[0]:
-        warnings.append(Warning(STAGE, "silhouette bands share no rows; using view 1's band", h_range[1] - h_range[0]))
-        h_range = bands[0]
+    h_range, h_source, rows_warnings = _label_rows(views, sils, poses, placements, height_maps, aligned.bands,
+                                                   topology, phi_start, px_per_radian)
+    warnings += rows_warnings
 
     warnings += _pair_checks(pairs, h_range)
     line_bow = [_print_line_bow(v, px_per_radian) for v in aligned.views]
@@ -167,7 +165,8 @@ def solve_geometry(located: Located) -> Geometry:
     return Geometry(f=f, tilt_correction=delta, poses=poses, pairs=pairs, placements=placements,
                     height_maps=height_maps, h_range=h_range, px_per_radian=px_per_radian,
                     direction=FORWARD if sigma > 0 else REVERSED, line_bow_px=line_bow,
-                    topology=topology, phi_start=phi_start, warnings=warnings, aligned_views=aligned.views)
+                    topology=topology, phi_start=phi_start, h_range_source=h_source, warnings=warnings,
+                    aligned_views=aligned.views)
 
 
 # ---------------------------------------------------------------- 1. pairwise alignment in unrolled space
@@ -351,6 +350,88 @@ def _place(pairs: list[PairAlignment], sigma: int) -> tuple[list[float], list[tu
     alpha = np.exp(solve([-math.log(p.s) for p in use]))
     beta = solve([-alpha[p.a] * p.dh / p.s for p in use])
     return [float(t) for t in theta], [(float(a), float(b)) for a, b in zip(alpha, beta)]
+
+
+# ---------------------------------------------------------------- 6. label rows
+def _label_rows(views, sils, poses, placements, height_maps, bands, topology: str, phi_start: float,
+                px_per_radian: float) -> tuple[tuple[float, float], str, list[Warning]]:
+    """The label's h range: the body, from the step to the lid down to the start of the base rounding.
+
+    The silhouette band (both edges straight, trimmed) is safely inside the body but stops short where the
+    edges fade, typically against the table. So every view is unrolled over the band +- 25%, on the placed
+    label grid, and each row is kept while consecutive views agree in their overlaps: the body's surface
+    matches across views, the base rounding, the table and the background behind the lid don't. Per row
+    and pair, the disagreement is mean|A - B| / mean((A + B)/2) over the overlap's columns (grey, the pair's
+    brightness matched over the band), averaged over 0.02 radii of rows; the median over the pairs must stay
+    under 15%. The kept rows are the agreeing run around the band's middle.
+
+    A plain lid agrees with itself across views like the body does, so the top is also held below the step
+    to the lid: the row where the silhouettes stop being straight lines (the band before its trim), read on
+    the silhouettes themselves, in every view. Likewise a plain floor right under the body agrees across
+    views, so the bottom is held above the row where both silhouettes are gone in any view.
+
+    No agreeing run at least half the band tall is no common h range: warn and use the silhouette
+    band, extended down to where both silhouettes turn inward at the base.
+    """
+    def to_label(k: int, rows) -> np.ndarray:
+        """Label h of image rows read on view k's two silhouettes (the step and the base are seen side-on there)."""
+        sil, (alpha, beta) = sils[k], height_maps[k]
+        rows = np.asarray(rows, float)
+        h = np.mean([pixel_to_cylinder(poses[k], line.x(rows), rows)[1] for line in (sil.left, sil.right)], axis=0)
+        return alpha * h + beta
+
+    band = (max(a * h0 + b for (a, b), (h0, _) in zip(height_maps, bands)),
+            min(a * h1 + b for (a, b), (_, h1) in zip(height_maps, bands)))
+    if band[1] <= band[0]:
+        return bands[0], SILHOUETTE_BAND, [Warning(STAGE, "silhouette bands share no rows; using view 1's band",
+                                                   band[1] - band[0])]
+    fallback = (band[0], max(band[1], min(float(to_label(k, s.base_row)) for k, s in enumerate(sils))))
+
+    margin = C.LABEL_ROWS_MARGIN * (band[1] - band[0])
+    phi, h = _label_grid(phi_start, (band[0] - margin, band[1] + margin), px_per_radian)
+    thetas = [_view_theta(phi, placements[k], topology)[0] for k in range(4)]
+    grey = []
+    for k in range(4):
+        alpha, beta = height_maps[k]
+        theta, hv = np.broadcast_arrays(thetas[k][None, :], ((h - beta) / alpha)[:, None])
+        g = cv2.cvtColor(unroll(views[k], poses[k], theta, hv), cv2.COLOR_BGR2GRAY).astype(np.float32)
+        grey.append(cv2.GaussianBlur(g, (0, 0), C.ROW_BLUR_RADII * px_per_radian))
+    in_band = (h >= band[0]) & (h <= band[1])
+    window = max(int(round(C.ROW_SMOOTH_RADII * px_per_radian)), 1)
+    profiles = []
+    for a in range(4 if topology == CLOSED_LOOP else 3):
+        b = (a + 1) % 4
+        cols = (np.abs(thetas[a]) < C.USABLE_THETA) & (np.abs(thetas[b]) < C.USABLE_THETA)
+        if not cols.any():
+            continue
+        A, B = grey[a][:, cols], grey[b][:, cols]
+        A = A * (B[in_band].mean() / max(A[in_band].mean(), 1e-6))
+        level = np.maximum((A + B).mean(axis=1) / 2, 1.0)        # rows off the image (black) never agree
+        diff = np.abs(A - B).mean(axis=1) / level
+        diff[level <= 1.0] = np.inf
+        profiles.append(np.convolve(diff, np.ones(window) / window, "same"))
+    agree = np.median(profiles, axis=0) < C.ROW_DISAGREEMENT
+    middle = int(np.argmin(np.abs(h - (band[0] + band[1]) / 2)))
+    run = _run_around(agree, middle)
+
+    step = max(float(to_label(k, s.straight[0])) for k, s in enumerate(sils))   # the step to the lid
+    ends = [float(to_label(k, s.end_row)) for k, s in enumerate(sils) if s.end_row is not None]
+    if run is not None:
+        top, bottom = max(h[run[0]], step), min([h[run[1]]] + ends)
+        if bottom - top >= C.MIN_AGREEING_FRAC * (band[1] - band[0]):
+            return (float(top), float(bottom)), OVERLAP_AGREEMENT, []
+    return fallback, SILHOUETTE_BAND, [Warning(
+        STAGE, "consecutive views agree on no common h range; using the silhouette band, extended down to "
+               "where the silhouettes turn inward at the base (radii)", fallback[1] - fallback[0])]
+
+
+def _run_around(mask: np.ndarray, i: int) -> tuple[int, int] | None:
+    """First and last index of the run of True in mask that contains i, or None when mask[i] is False."""
+    if not mask[i]:
+        return None
+    off = np.flatnonzero(~mask)
+    before, after = off[off < i], off[off > i]
+    return (int(before[-1]) + 1 if len(before) else 0), (int(after[0]) - 1 if len(after) else len(mask) - 1)
 
 
 def _wrap_pair_failure(pair: PairAlignment, sigma: int) -> tuple[str, float] | None:

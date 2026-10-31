@@ -16,6 +16,7 @@ import cv2
 import numpy as np
 
 from . import config as C
+from .camera import project
 from .composite import BASELINE, Composite, composite
 from .errors import PipelineError, Warning
 from .geometry import Geometry, solve_geometry
@@ -57,6 +58,7 @@ class Result:
                 placement_deg=math.degrees(g.placements[i]),
                 height_map=dict(alpha=alpha, beta=beta),
                 print_line_bow_px=g.line_bow_px[i],
+                label_rows_on_axis=[float(project(g.poses[i], 0.0, (h - beta) / alpha)[1]) for h in g.h_range],
             ))
         pairs = [dict(**{"from": p.a + 1, "to": p.b + 1}, dtheta_deg=math.degrees(p.dtheta), dh_radii=p.dh, s=p.s,
                       inliers=p.inliers, matches=p.matches, residual_theta_px=p.residual_theta_px,
@@ -69,6 +71,7 @@ class Result:
             geometry=dict(
                 f_px=g.f, k=self.located.k, tilt_correction_deg=math.degrees(g.tilt_correction),
                 direction=g.direction, topology=g.topology, h_range_radii=list(g.h_range),
+                h_range_source=g.h_range_source,
                 px_per_radian=g.px_per_radian,
                 loop_sum_deg=sum(p["dtheta_deg"] for p in pairs), pairs=pairs,
             ),

@@ -33,6 +33,7 @@ BAND_WINDOW_FRAC_H = 0.03               # sliding window for the straight-part t
 BAND_WINDOW_MIN_INLIERS = 0.5           # >= 50% of the window's rows on the line
 BAND_UNION_MARGIN_FRAC_H = 0.05         # the band stays within the edges' straight runs +- this
 BAND_TRIM = 0.03                        # band trimmed by 3% at each end
+EDGE_LOST_FRAC = 0.1                    # below the band, a silhouette is gone where its |gx| is under 10% of the band's
 MIN_BAND_FRAC_H = 0.06                  # silhouette band under 6% of H is an error
 
 ROBUST_FIT_ITERATIONS = 5
@@ -76,6 +77,14 @@ BOW_MAX_STEP_RADII = 0.06               # largest height step searched between n
 BOW_MIN_CORRELATION = 0.3               # a step counts only if the two profiles correlate at least this well
 MAX_PRINT_LINE_BOW_RADII = 0.02         # sagitta above 2% of the radius is a warning: about 5 deg of one view's
                                         # tilt error (a 3 deg error reads 0.012 on the synthetic render)
+
+# label rows by overlap agreement
+LABEL_ROWS_MARGIN = 0.25                # the generous h range: the common silhouette band +- 25% of its height
+ROW_DISAGREEMENT = 0.15                 # a row disagrees when consecutive views differ by > 15% of its brightness ...
+ROW_SMOOTH_RADII = 0.02                 # ... averaged over this many radii of rows (median over the pairs)
+ROW_BLUR_RADII = 0.01                   # Gaussian blur before comparing: a pixel's misregistration in fine print is
+                                        # not disagreement (the tapered P7 render's text otherwise trips it)
+MIN_AGREEING_FRAC = 0.5                 # an agreeing run under half the band's height is no common h range
 
 # ---------------------------------------------------------------- Composite
 FEATHER_TAU = math.radians(0.7)         # baseline soft nearest-centre feather
