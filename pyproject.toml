@@ -1,0 +1,30 @@
+[project]
+name = "bottle-unroll"
+version = "0.1.0"
+description = "Unroll the label of a cylindrical bottle from 4 ordered views into one seamless image."
+authors = [
+    { name = "a-mankush", email = "amansom155@gmail.com" }
+]
+requires-python = ">=3.11"
+dependencies = [
+    "numpy>=2.4.6",
+    "opencv-python>=5.0.0.93",
+]
+
+[project.scripts]
+bottle-unroll = "bottle_unroll.__main__:main"
+
+[build-system]
+requires = ["uv_build>=0.11.31,<0.12.0"]
+build-backend = "uv_build"
+
+[tool.uv.build-backend]
+module-root = ""
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+]

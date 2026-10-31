@@ -1,0 +1,53 @@
+"""Every threshold and sanity bound in one place.
+
+These are loose constants chosen to catch nonsense, never values fitted to the
+sample. Lengths are fractions of the image (W, H) or of the bottle
+radius, never pixels, so nothing depends on resolution (A7, A8).
+"""
+import math
+
+# ---------------------------------------------------------------- Locate: line-pair detector
+EDGE_BLUR_SIGMA_FRAC_W = 1.5 / 2448     # Gaussian blur before gradients, as a fraction of W
+EDGE_SCAN_SCALE = 0.5                   # candidate search runs at half resolution
+EDGE_PERCENTILE = 97.0                  # vertical-edge pixel: |gx| above this percentile of |gx| ...
+EDGE_GX_OVER_GY = 2.0                   # ... and |gx| > 2|gy| (gradient within ~27 deg of horizontal)
+SLOPE_MAX_DEG = 12.0                    # shear scan over +-12 deg from vertical ...
+SLOPE_STEP_DEG = 0.5                    # ... in 0.5 deg steps
+RUN_CLOSE_FRAC_H = 7 / 1024             # vertical closing that bridges tiny gaps in a run (fraction of scan H)
+MIN_RUN_FRAC_H = 0.06                   # a silhouette run is at least 6% of H long (A19)
+NMS_HALF_WIDTH_FRAC_W = 4 / 1224        # greedy NMS suppresses +-this many scan columns (fraction of scan W)
+
+MIN_WIDTH_FRAC_W = 0.05                 # the bottle is at least 5% of W (A18)
+MAX_NARROWING = 0.25                    # a pair never narrows by more than 25% over its shared rows
+DUPLICATE_FRAC = 0.20                   # pairs within 20% in centre and width are the same object
+TOP_PAIRS_PER_VIEW = 6                  # candidates per view entering the cross-view choice
+WIDTH_SPREAD_FREE = 0.10                # log-width spread across views that costs nothing (A18)
+WIDTH_SPREAD_STEP = 0.05                # beyond it, every further 5% ...
+WIDTH_SPREAD_PENALTY = 3.0              # ... costs this much log-score per view
+
+REFINE_HALF_WINDOW_FRAC_W = 15 / 2448   # per-row edge search half-window around the coarse line
+REFINE_PEAK_FRAC = 0.4                  # outermost |gx| at least 40% of the window maximum
+REFINE_ROW_MARGIN_FRAC_H = 0.15         # rows searched beyond the coarse pair's shared rows
+ON_LINE_PX = 1.5                        # an edge point is on its line within 1.5 px
+BAND_WINDOW_FRAC_H = 0.03               # sliding window for the straight-part test
+BAND_WINDOW_MIN_INLIERS = 0.5           # >= 50% of the window's rows on the line
+BAND_UNION_MARGIN_FRAC_H = 0.05         # the band stays within the edges' straight runs +- this
+BAND_TRIM = 0.03                        # band trimmed by 3% at each end
+MIN_BAND_FRAC_H = 0.06                  # silhouette band under 6% of H is an error
+
+ROBUST_FIT_ITERATIONS = 5
+ROBUST_FIT_SIGMAS = 2.5
+ROBUST_FIT_MIN_TOL_PX = 1.0
+
+# ---------------------------------------------------------------- Solve geometry
+FALLBACK_F_FRAC = 1.2                   # f = 1.2 * max(W, H) when loop closure can't be solved
+USABLE_THETA = math.radians(60)         # usable band of each unrolled view, +-60 deg
+RATIO_TEST = 0.75                       # Lowe's ratio for SIFT matches
+RANSAC_ITERATIONS = 4000
+RANSAC_SEED = 0                         # deterministic runs
+RANSAC_TOL_RADII = 0.01                 # inlier tolerance in unrolled space, in bottle radii
+RANSAC_MIN_DH_RADII = 0.04              # two RANSAC samples must differ this much in height
+MIN_INLIERS = 15                        # fewer on a non-wrap pair is an error
+
+# ---------------------------------------------------------------- Composite
+FEATHER_TAU = math.radians(0.7)         # baseline soft nearest-centre feather
