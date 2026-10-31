@@ -7,6 +7,9 @@ Method (ADR 0001, as amended):
                 +-60 deg) and its silhouette band. For every consecutive pair, including 4->1, SIFT +
                 2-point RANSAC in unrolled space fits
                     theta_b = theta_a - dtheta,   h_b = s * h_a + dh.
+                SIFT runs on CIE lightness L*, so a colour cast or a hue change moves the features least,
+                and dtheta is the inliers' interquartile mean: the theta residual is a smooth warp of 1-2 px,
+                not noise, and a median picks one inlier's share of it, which moves with the inlier set.
                 Fewer than 15 inliers on 1->2, 2->3 or 3->4 is an error.
   2. direction  A2: the views are in order but the turning direction is not assumed. All dtheta > 0 is
                 "forward" (content moves left from view to view); all dtheta < 0 is "reversed": the steps are
@@ -37,6 +40,7 @@ import numpy as np
 
 from . import config as C
 from .camera import CylinderPose, pixel_to_cylinder, pose_from_silhouette, project
+from .colour import srgb8_to_lab
 from .errors import PipelineError, Warning
 from .locate import Located
 from .solvers import bisect_root, minimise_bounded
@@ -220,8 +224,8 @@ def _align_pair(unrolled, a: int, b: int, px_per_radian: float) -> PairAlignment
     """SIFT matches between two unrolled views, then 2-point RANSAC on (dtheta, s, dh)."""
     (img_a, theta0_a, h0_a), (img_b, theta0_b, h0_b) = unrolled[a], unrolled[b]
     sift = cv2.SIFT_create()
-    kp_a, des_a = sift.detectAndCompute(cv2.cvtColor(img_a, cv2.COLOR_BGR2GRAY), None)
-    kp_b, des_b = sift.detectAndCompute(cv2.cvtColor(img_b, cv2.COLOR_BGR2GRAY), None)
+    kp_a, des_a = sift.detectAndCompute(_lightness(img_a), None)
+    kp_b, des_b = sift.detectAndCompute(_lightness(img_b), None)
     if des_a is None or des_b is None or len(kp_a) < 2 or len(kp_b) < 2:
         return PairAlignment(a, b, math.nan, math.nan, math.nan, 0, 0, math.nan, math.nan)
     knn = cv2.BFMatcher().knnMatch(des_a, des_b, k=2)
@@ -254,7 +258,7 @@ def _align_pair(unrolled, a: int, b: int, px_per_radian: float) -> PairAlignment
     tb = theta0_b + pb[best, 0] / px_per_radian
     ha = h0_a + pa[best, 1] / px_per_radian
     hb = h0_b + pb[best, 1] / px_per_radian
-    dtheta = float(np.median(ta - tb))
+    dtheta = _midmean(ta - tb)
     s, dh = np.polyfit(ha, hb, 1)
     res_theta = ((ta - tb) - dtheta).std() * px_per_radian
     res_h = (hb - (s * ha + dh)).std() * px_per_radian
@@ -288,8 +292,19 @@ def _remapped(sils, raw, f: float, delta: float, width: int, height: int):
         tb, hb = pixel_to_cylinder(poses[(k + 1) % 4], match[1][:, 0], match[1][:, 1])
         s, dh = np.polyfit(ha, hb, 1)
         drift = np.polyfit(ta, hb - (s * ha + dh), 1)[0]      # radii of height per radian of theta
-        out.append((float(np.median(ta - tb)), float(drift)))
+        out.append((_midmean(ta - tb), float(drift)))
     return out
+
+
+def _lightness(bgr8: np.ndarray) -> np.ndarray:
+    """CIE L* as 8 bits: what SIFT matches on (independent of hue; a cast changes it less than luma)."""
+    return np.clip(srgb8_to_lab(bgr8)[..., 0] * 2.55 + 0.5, 0, 255).astype(np.uint8)
+
+
+def _midmean(x: np.ndarray) -> float:
+    """The interquartile mean: robust like the median, but an average over the middle half of the inliers."""
+    lo, hi = np.percentile(x, [25, 75])
+    return float(x[(x >= lo) & (x <= hi)].mean())
 
 
 def _solve_f_tilt(sils, aligned: _Aligned, sigma: int, width: int,
