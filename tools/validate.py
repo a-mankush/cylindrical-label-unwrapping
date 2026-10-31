@@ -2,6 +2,8 @@
 
     uv run python -m tools.validate [--case NAME ...] [--scale S] [--out table.md]
 
+The README embeds outputs/validation.md, written by `--out outputs/validation.md` (about 20 minutes).
+
 Each case builds its 4 views in memory, deterministically (fixed seeds). It runs them through
 bottle_unroll.run, the pipeline's one seam, and turns the result into checks, each a measured value
 against a truth under a tolerance. The tolerances below are frozen as first written, before any run,
@@ -438,7 +440,8 @@ def main(argv: list[str] | None = None) -> int:
     print(f"{failed} of {sum(c.passed is not None for c in checks)} checks failed", file=sys.stderr)
     if args.out:
         with open(args.out, "w", encoding="utf-8") as fh:
-            fh.write(tables)
+            fh.write(f"<!-- written by `uv run python -m tools.validate --out {args.out}`; "
+                     f"tolerances frozen 2026-10-31 -->\n\n" + tables)
     return 1 if failed else 0
 
 
