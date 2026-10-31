@@ -30,7 +30,7 @@ Every assumption the pipeline makes about its input. Anything not listed here mu
 
 - A14. Lighting and colour cast may differ between samples, and exposure may differ slightly between views of the same sample.
 - A15. The background differs between views (parallax from the moving camera) and is not stitched.
-- A16. Illumination may vary around the bottle, so a single gain per view and channel cannot make every overlap agree; the per-view gains are a least-squares compromise and the leftover mismatch is reported (on the sample the loop misses closure by 5–13% per channel).
+- A16. Illumination may vary around the bottle, so a single gain per view and channel cannot make every overlap agree; the per-view gains are a least-squares compromise and the leftover mismatch is reported (on the sample the loop misses closure by 3–10% per channel in the pipeline's middle-half corridors, B worst, 5–13% in the photometric prototype's geometry).
 - A17. Output colours are white-balanced by one global Shades-of-Gray correction; they are a presentation estimate, not the label's true colours, which are unknowable without a reference target.
 
 ## Out of these assumptions (unsupported)

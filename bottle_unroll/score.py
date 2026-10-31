@@ -2,16 +2,27 @@
 
     score(composite, unrolled_views, geometry) -> Metrics
 
-Current (tracer) version: per seam, including 4->1, the normalised cross-correlation of the two
-views' luminance over their overlap (1 = they agree exactly). A later commit replaces it with the
-fixed list: corridor SSIM, seam step ratio, HFI-SSIM and sharpness retention.
+Per seam, including 4->1 on a closed loop (the label P is measured against its own sources V, the unrolled views):
+  1. corridor SSIM       SSIM(grey V_a, grey V_b) over the pair's corridor (Wang et al., Gaussian sigma 1.5): how
+                         well the two views agree before any blending; low means misalignment, the cause of ghosting.
+  2. seam step ratio     (dE00 step + gradient jump) across the seam / the same in non-seam columns. The dE00 step
+                         is the CIEDE2000 difference between the mean Lab of the 3 px left and right of the seam,
+                         the gradient jump the mean |dL*/dx| there; both averaged over the rows. The non-seam
+                         columns are the seam path moved one overlap width into each view. ~1: the seam is no
+                         more visible than the label's own content.
+  3. HFI-SSIM            SSIM between high-pass P and high-pass V (I - GaussianBlur(I, 2)), in a strip +- 0.03
+                         radii around the seam, V being the view each side of the seam belongs to (Qureshi et al.
+                         2012): doubled edges match neither view, so ghosting drops it.
+  4. sharpness retention variance of the Laplacian of P over that of V in the same strip: < 1 means blurred.
 """
 from dataclasses import dataclass, field
 
 import cv2
 import numpy as np
 
-from .composite import Composite, view_distances
+from . import config as C
+from .colour import ciede2000, srgb8_to_lab
+from .composite import Composite
 from .geometry import Geometry
 
 
@@ -21,16 +32,83 @@ class Metrics:
 
 
 def score(composite: Composite, unrolled_views: list[np.ndarray], geometry: Geometry) -> Metrics:
-    dist = view_distances(geometry)
+    label = composite.label
+    grey_p = _grey(label)
+    lab_p = srgb8_to_lab(label)
+    greys = [_grey(v) for v in unrolled_views]
+    strip = max(int(round(C.SEAM_STRIP_RADII * geometry.px_per_radian)), 1)
     seams = []
-    n = len(unrolled_views)
-    for a in range(n):
-        b = (a + 1) % n
-        overlap = np.isfinite(dist[a]) & np.isfinite(dist[b])
-        ga = cv2.cvtColor(unrolled_views[a], cv2.COLOR_BGR2GRAY)[overlap].astype(float)
-        gb = cv2.cvtColor(unrolled_views[b], cv2.COLOR_BGR2GRAY)[overlap].astype(float)
-        ncc = float("nan")
-        if ga.size > 1 and ga.std() > 0 and gb.std() > 0:
-            ncc = float(((ga - ga.mean()) * (gb - gb.mean())).mean() / (ga.std() * gb.std()))
-        seams.append(dict(seam=f"{a + 1}->{b + 1}", overlap_ncc=ncc))
+    for seam in composite.seams:
+        corridor = _columns_mask(label.shape, seam.corridor)
+        overlap_width = (seam.overlap[1] - seam.overlap[0]) % label.shape[1] + 1
+        right = seam.b if seam.left == seam.a else seam.a
+        left_side, in_strip = _sides(label.shape, seam.columns, strip)
+
+        corridor_ssim = _ssim_map(greys[seam.a], greys[seam.b], 255.0)[corridor].mean()
+
+        step = _step(lab_p, seam.columns)
+        offsets = np.linspace(0.5, 1.5, C.STEP_REFERENCE_PATHS) * overlap_width
+        reference = np.mean([_step(lab_p, seam.columns + side * int(round(d))) for d in offsets for side in (-1, 1)])
+        step_ratio = step / max(reference, 1e-6)
+
+        hp = _high_pass(grey_p)
+        hfi = np.where(left_side, _hfi_map(hp, greys[seam.left]), _hfi_map(hp, greys[right]))[in_strip].mean()
+
+        lap_p = cv2.Laplacian(grey_p, cv2.CV_64F, ksize=3)
+        lap_v = np.where(left_side, cv2.Laplacian(greys[seam.left], cv2.CV_64F, ksize=3),
+                         cv2.Laplacian(greys[right], cv2.CV_64F, ksize=3))
+        sharpness = lap_p[in_strip].var() / max(lap_v[in_strip].var(), 1e-9)
+
+        seams.append(dict(seam=seam.name, corridor_ssim=float(corridor_ssim), step_ratio=float(step_ratio),
+                          hfi_ssim=float(hfi), sharpness_retention=float(sharpness)))
     return Metrics(seams=seams)
+
+
+def _grey(bgr: np.ndarray) -> np.ndarray:
+    return cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY).astype(np.float64)
+
+
+def _columns_mask(shape, columns: tuple[int, int]) -> np.ndarray:
+    width = shape[1]
+    cols = (columns[0] + np.arange((columns[1] - columns[0]) % width + 1)) % width
+    mask = np.zeros(shape[:2], bool)
+    mask[:, cols] = True
+    return mask
+
+
+def _sides(shape, columns: np.ndarray, strip: int) -> tuple[np.ndarray, np.ndarray]:
+    """Per label sample: is it left of the seam, and is it within +-strip columns of it (wrap-aware)."""
+    width = shape[1]
+    offset = (np.arange(width)[None, :] - columns[:, None] + width // 2) % width - width // 2
+    return offset < 0, np.abs(offset + 0.5) <= strip
+
+
+def _step(lab: np.ndarray, columns: np.ndarray) -> float:
+    """Mean over rows of dE00(left 3 px, right 3 px) + |dL*/dx| across the column, columns per row (wrapping)."""
+    width = lab.shape[1]
+    rows = np.arange(lab.shape[0])[:, None]
+    k = C.STEP_BAND_PX
+    left = lab[rows, (columns[:, None] - np.arange(1, k + 1)[None, :]) % width].mean(axis=1)
+    right = lab[rows, (columns[:, None] + np.arange(k)[None, :]) % width].mean(axis=1)
+    jump = np.abs(lab[rows[:, 0], columns % width, 0] - lab[rows[:, 0], (columns - 1) % width, 0])
+    return float(ciede2000(left, right).mean() + jump.mean())
+
+
+def _ssim_map(x: np.ndarray, y: np.ndarray, data_range: float) -> np.ndarray:
+    """SSIM map (Wang et al. 2004): Gaussian window sigma 1.5, K1 = 0.01, K2 = 0.03."""
+    def blur(img):
+        return cv2.GaussianBlur(img, (0, 0), C.SSIM_SIGMA)
+    c1, c2 = (0.01 * data_range) ** 2, (0.03 * data_range) ** 2
+    mx, my = blur(x), blur(y)
+    vx, vy, cxy = blur(x * x) - mx * mx, blur(y * y) - my * my, blur(x * y) - mx * my
+    return ((2 * mx * my + c1) * (2 * cxy + c2)) / ((mx * mx + my * my + c1) * (vx + vy + c2))
+
+
+def _high_pass(grey: np.ndarray) -> np.ndarray:
+    return grey - cv2.GaussianBlur(grey, (0, 0), C.HIGH_PASS_SIGMA)
+
+
+def _hfi_map(hp_label: np.ndarray, grey_view: np.ndarray) -> np.ndarray:
+    hp_view = _high_pass(grey_view)
+    data_range = float(max(np.ptp(hp_label), np.ptp(hp_view), 1e-6))
+    return _ssim_map(hp_label, hp_view, data_range)

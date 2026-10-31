@@ -17,16 +17,12 @@ import numpy as np
 
 from . import config as C
 from .camera import project
-from .composite import BASELINE, Composite, composite
+from .composite import BASELINE, CHOSEN, Composite, composite
 from .errors import PipelineError, Warning
 from .geometry import Geometry, solve_geometry
 from .locate import Located, locate
 from .score import Metrics, score
 from .unroll import unroll
-
-# The label's compositing method. Only the baseline adapter exists so far; a later commit switches
-# this to the chosen one and keeps the baseline for --baseline.
-LABEL_METHOD = BASELINE
 
 
 @dataclass
@@ -77,12 +73,25 @@ class Result:
             ),
             label=dict(method=self.composite.method, width_px=int(self.label.shape[1]),
                        height_px=int(self.label.shape[0])),
+            photometric=self._photometric(),
             metrics=dict(seams=self.metrics.seams),
             warnings=[dict(stage=w.stage, message=w.message, value=w.value) for w in self.warnings],
         )
         if self.baseline_metrics is not None:
             report["baseline_metrics"] = dict(seams=self.baseline_metrics.seams)
         return report
+
+    def _photometric(self) -> dict:
+        c = self.composite
+
+        def bgr(v):
+            return None if v is None else dict(b=float(v[0]), g=float(v[1]), r=float(v[2]))
+        return dict(
+            gains=[dict(view=i + 1, **bgr(g)) for i, g in enumerate(c.gains)],
+            loop_product=bgr(c.loop_product),
+            corridor_delta_e00=c.delta_e,
+            wb_gains=bgr(c.wb_gains),
+        )
 
     def to_json(self) -> str:
         return json.dumps(self.report(), indent=2, default=_json_default)
@@ -125,11 +134,21 @@ class Result:
                          f"s {p['s']:.4f}   inliers {p['inliers']}/{p['matches']}   residual theta/h "
                          f"{p['residual_theta_px']:.2f}/{p['residual_h_px']:.2f} px")
         lines.append(f"  loop sum of dtheta = {g['loop_sum_deg']:.2f} deg")
+        ph = r["photometric"]
+        lines += ["", "Photometric (linear light, B/G/R):"]
+        lines += [f"  gains view {g['view']}: {g['b']:.4f} / {g['g']:.4f} / {g['r']:.4f}" for g in ph["gains"]]
+        loop = ph["loop_product"]
+        lines.append("  gain loop product (corridor ratios around the loop): " + (
+            "n/a (open strip)" if loop is None else f"{loop['b']:.4f} / {loop['g']:.4f} / {loop['r']:.4f}"))
+        lines += [f"  corridor dE00 {d['seam']}: {d['before']:.2f} before gains -> {d['after']:.2f} after"
+                  for d in ph["corridor_delta_e00"]]
+        wb = ph["wb_gains"]
+        lines.append(f"  white balance gains (Shades-of-Gray p = 6): {wb['b']:.4f} / {wb['g']:.4f} / {wb['r']:.4f}")
         lines += ["", "Metrics:"]
         for m in r["metrics"]["seams"]:
             lines.append("  seam " + m["seam"] + ": " + "   ".join(f"{k} {v:.4f}" for k, v in m.items() if k != "seam"))
         if "baseline_metrics" in r:
-            lines += ["", "Baseline metrics:"]
+            lines += ["", "Baseline metrics (feather):"]
             for m in r["baseline_metrics"]["seams"]:
                 lines.append("  seam " + m["seam"] + ": " + "   ".join(f"{k} {v:.4f}" for k, v in m.items() if k != "seam"))
         lines += ["", f"Warnings ({len(self.warnings)}):"] + [f"  {w}" for w in self.warnings]
@@ -143,16 +162,17 @@ def run(images: list[np.ndarray], *, debug: bool = False, baseline: bool = False
     geometry = solve_geometry(located)
     layers = [unroll(view, pose, *geometry.view_coords(k))
               for k, (view, pose) in enumerate(zip(located.views, geometry.poses))]
-    comp = composite(layers, geometry, LABEL_METHOD)
+    comp = composite(layers, geometry, CHOSEN)
     metrics = score(comp, layers, geometry)
     result = Result(label=comp.label, located=located, geometry=geometry, composite=comp, metrics=metrics,
                     warnings=located.warnings + geometry.warnings + comp.warnings)
     if baseline:
-        base = comp if LABEL_METHOD == BASELINE else composite(layers, geometry, BASELINE)
+        base = composite(layers, geometry, BASELINE)
         result.baseline_label = base.label
-        result.baseline_metrics = score(base, layers, geometry)
+        result.baseline_metrics = Metrics(seams=[dict(seam=m["seam"], step_ratio=m["step_ratio"], hfi_ssim=m["hfi_ssim"])
+                                                 for m in score(base, layers, geometry).seams])
     if debug:
-        result.debug = _debug_figures(located, geometry)
+        result.debug = _debug_figures(located, geometry) | _composite_figures(comp)
     return result
 
 
@@ -178,6 +198,22 @@ def _debug_figures(located: Located, geometry: Geometry) -> dict[str, np.ndarray
     for pair in geometry.pairs:
         figures[f"pair_matches_{pair.a + 1}_{pair.b + 1}"] = _pair_matches_figure(geometry.aligned_views, pair)
     return figures
+
+
+def _composite_figures(comp: Composite) -> dict[str, np.ndarray]:
+    """The label before blending (hard seam masks) and after, and the seam paths drawn over the overlaps
+    (overlap tinted blue, its middle-half corridor orange, the seam red)."""
+    seams = comp.hard_cut.copy()
+    width = seams.shape[1]
+    tint = seams.copy()
+    for s in comp.seams:
+        for (first, last), colour in ((s.overlap, (255, 128, 0)), (s.corridor, (0, 160, 255))):
+            tint[:, (first + np.arange((last - first) % width + 1)) % width] = colour
+    seams = cv2.addWeighted(seams, 0.8, tint, 0.2, 0)
+    rows = np.arange(seams.shape[0])
+    for s in comp.seams:
+        seams[rows, s.columns % width] = (0, 0, 255)
+    return {"label_before_blend": comp.hard_cut, "label_after_blend": comp.label, "seam_paths": seams}
 
 
 def _label_rows_figure(view: np.ndarray, geometry: Geometry, k: int) -> np.ndarray:

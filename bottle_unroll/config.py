@@ -88,3 +88,16 @@ MIN_AGREEING_FRAC = 0.5                 # an agreeing run under half the band's 
 
 # ---------------------------------------------------------------- Composite
 FEATHER_TAU = math.radians(0.7)         # baseline soft nearest-centre feather
+CLIP_HIGH = 250                         # an 8-bit value at or above this in any channel is clipped ...
+CLIP_LOW = 2                            # ... and so is one at or below this (black: off the image or crushed)
+CLIP_HIGH_LINEAR = (CLIP_HIGH / 255 + 0.055) ** 2.4 / 1.055 ** 2.4   # the same level in linear light
+MAX_GAIN_LOOP_ERROR = 0.10              # a gain-loop product off by more than 10% in a channel warns
+SHADES_OF_GRAY_P = 6                    # Minkowski norm of the white balance (Finlayson & Trezzi)
+LUMA_BGR = (0.0722, 0.7152, 0.2126)     # Rec. 709 luminance weights, linear light, B G R
+
+# ---------------------------------------------------------------- Score
+SSIM_SIGMA = 1.5                        # Wang et al.'s Gaussian SSIM window
+HIGH_PASS_SIGMA = 2.0                   # HFI-SSIM: I - GaussianBlur(I, sigma) (Qureshi et al.)
+STEP_BAND_PX = 3                        # seam step: mean colour of 3 px on either side of the seam
+SEAM_STRIP_RADII = 0.03                 # HFI-SSIM and sharpness in a strip +- this around the seam
+STEP_REFERENCE_PATHS = 9                # non-seam reference: the seam path moved 0.5-1.5 overlap widths into each view
