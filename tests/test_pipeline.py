@@ -9,7 +9,7 @@ import cv2
 import numpy as np
 import pytest
 
-from bottle_unroll import run
+from bottle_unroll import PipelineError, run
 
 ROOT = Path(__file__).resolve().parents[1]
 SAMPLE = sorted((ROOT / "samples").glob("*.png"))
@@ -62,3 +62,20 @@ def test_fallback_focal_length_is_used_and_reported_as_a_warning(sample_result, 
     height, width = sample_views[0].shape[:2]
     assert report["geometry"]["f_px"] == pytest.approx(1.2 * max(width, height))
     assert any(w["stage"] == "solve_geometry" and "focal" in w["message"] for w in report["warnings"])
+
+
+def test_a_view_without_a_bottle_is_an_error_naming_the_stage_view_and_value(sample_views):
+    blank = np.full_like(sample_views[1], 128)
+    with pytest.raises(PipelineError) as err:
+        run([sample_views[0], blank, sample_views[2], sample_views[3]])
+    assert err.value.stage == "locate"
+    assert err.value.view == 2
+    assert err.value.value == 0          # no vertical edge runs at all
+
+
+def test_debug_returns_silhouette_overlays_and_unrolled_views(sample_views):
+    result = run(sample_views, debug=True)
+    for i in range(1, 5):
+        assert result.debug[f"silhouettes_view{i}"].shape == sample_views[i - 1].shape
+        unrolled = result.debug[f"unrolled_view{i}"]
+        assert unrolled.ndim == 3 and unrolled.shape[0] == result.label.shape[0]
