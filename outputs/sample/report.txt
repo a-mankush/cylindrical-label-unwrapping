@@ -1,0 +1,47 @@
+Bottle unroll report
+
+Topology: closed loop   direction: forward   label 2216 x 769 px (chosen composite)
+Focal length f = 2529.6 px   distortion k = -0.1759   tilt correction = -1.50 deg
+Distortion (division model, plumb-line): k = -0.1759   silhouette edge RMS 0.76 -> 0.27 px   max bow 4.61 -> 0.70 px
+Label h range = [-0.5034, +1.6754] radii (from overlap agreement)   sampling = 352.6 px per radian
+Placement (cut at view 1's centre): view 1 at 0.00 deg   view 2 at 84.98 deg   view 3 at 182.72 deg   view 4 at 263.27 deg
+
+Views:
+  view 1: silhouettes x = +0.0180*y + 733.2 | x = +0.0007*y + 1464.9   band rows 777-1519   residual 0.43/0.33 px   bow +0.23/-0.53 px   d = 7.18 r   tilt -2.02 deg   print-line bow -0.18 px   placed at 0.00 deg   label rows on the axis 729-1617
+  view 2: silhouettes x = +0.0289*y + 757.5 | x = +0.0041*y + 1514.7   band rows 799-1579   residual 0.24/0.21 px   bow +0.06/-0.32 px   d = 6.99 r   tilt -3.40 deg   print-line bow +2.23 px   placed at 84.98 deg   label rows on the axis 768-1677
+  view 3: silhouettes x = +0.0033*y + 554.4 | x = -0.0146*y + 1273.0   band rows 758-1502   residual 0.26/0.34 px   bow +0.17/-0.97 px   d = 7.40 r   tilt -2.20 deg   print-line bow -2.32 px   placed at 182.72 deg   label rows on the axis 722-1582
+  view 4: silhouettes x = +0.0072*y + 928.6 | x = -0.0140*y + 1641.5   band rows 808-1529   residual 0.30/0.34 px   bow +0.38/-0.64 px   d = 7.39 r   tilt -2.93 deg   print-line bow +3.43 px   placed at 263.27 deg   label rows on the axis 774-1626
+
+Pairs (theta_b = theta_a - dtheta, h_b = s*h_a + dh):
+  1->2: dtheta 84.99 deg   dh +0.2514 r   s 1.0014   inliers 105/210   residual theta/h 1.75/0.31 px
+  2->3: dtheta 97.75 deg   dh -0.2539 r   s 0.9962   inliers 433/811   residual theta/h 1.31/0.22 px
+  3->4: dtheta 80.55 deg   dh +0.1999 r   s 1.0012   inliers 449/813   residual theta/h 1.55/0.27 px
+  4->1: dtheta 96.74 deg   dh -0.1992 r   s 1.0018   inliers 73/268   residual theta/h 1.57/0.68 px
+  loop sum of dtheta = 360.03 deg
+
+Photometric (linear light, B/G/R):
+  gains view 1: 0.9213 / 0.9302 / 0.8713
+  gains view 2: 0.9966 / 0.9884 / 0.9616
+  gains view 3: 1.0114 / 1.0095 / 1.0395
+  gains view 4: 1.0769 / 1.0774 / 1.1482
+  gain loop product (corridor ratios around the loop): 0.8984 / 0.9711 / 0.9743
+  corridor dE00 1->2: 3.87 before gains -> 3.40 after
+  corridor dE00 2->3: 4.90 before gains -> 4.75 after
+  corridor dE00 3->4: 5.03 before gains -> 4.63 after
+  corridor dE00 4->1: 4.90 before gains -> 2.98 after
+  white balance gains (Shades-of-Gray p = 6): 0.9673 / 0.9073 / 1.5333
+
+Metrics:
+  seam 1->2: corridor_ssim 0.9353   step_ratio 0.4823   hfi_ssim 0.9730   sharpness_retention 0.9855
+  seam 2->3: corridor_ssim 0.9253   step_ratio 1.0721   hfi_ssim 0.9763   sharpness_retention 1.0135
+  seam 3->4: corridor_ssim 0.8962   step_ratio 1.0302   hfi_ssim 0.9710   sharpness_retention 1.0781
+  seam 4->1: corridor_ssim 0.9528   step_ratio 0.4342   hfi_ssim 0.9735   sharpness_retention 1.0267
+
+Baseline metrics (feather):
+  seam 1->2: step_ratio 0.8194   hfi_ssim 0.9614
+  seam 2->3: step_ratio 1.0518   hfi_ssim 0.9697
+  seam 3->4: step_ratio 0.9308   hfi_ssim 0.9627
+  seam 4->1: step_ratio 0.7631   hfi_ssim 0.9640
+
+Warnings (1):
+  [composite] gain loop does not close: the product of the corridor ratios around the loop is off by more than 10% in a channel, so illumination likely varies around the bottle (A16); the per-view gains are a least-squares compromise (worst channel's product) (value: 0.8984)
