@@ -39,6 +39,11 @@ ROBUST_FIT_ITERATIONS = 5
 ROBUST_FIT_SIGMAS = 2.5
 ROBUST_FIT_MIN_TOL_PX = 1.0
 
+# ---------------------------------------------------------------- Locate: plumb-line distortion
+DISTORTION_K_BOUND = 0.5                # k searched in [-0.5, 0.5] (r normalised by the half-diagonal) ...
+DISTORTION_K_BOUND_MARGIN = 0.01        # ... and an estimate within this of a bound is unreliable: k = 0
+DISTORTION_K_XTOL = 1e-4                # minimiser's tolerance on k
+
 # ---------------------------------------------------------------- Solve geometry
 FALLBACK_F_FRAC = 1.2                   # f = 1.2 * max(W, H) when loop closure can't be solved
 USABLE_THETA = math.radians(60)         # usable band of each unrolled view, +-60 deg

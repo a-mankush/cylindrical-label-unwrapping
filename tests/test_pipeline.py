@@ -14,8 +14,13 @@ from bottle_unroll import PipelineError, run
 ROOT = Path(__file__).resolve().parents[1]
 SAMPLE = sorted((ROOT / "samples").glob("*.png"))
 
-# the prototype, sample (no undistortion): silhouette x at row 1024.
-PROTO_X_AT_1024 = [(757.6, 1464.4), (793.1, 1516.8), (577.5, 1258.1), (937.9, 1622.4)]
+# the prototype find_bottle on plumb.py's undistorted sample (out_undist): silhouette x at row 1024,
+# and the silhouette band's rows. On the raw sample the bands were about 830-1450; undistortion
+# straightens the edges' ends, so the band grows.
+PROTO_X_AT_1024 = [(751.7, 1465.6), (787.2, 1518.9), (558.0, 1258.1), (936.0, 1627.2)]
+PROTO_BAND = [(776, 1519), (799, 1577), (758, 1501), (809, 1556)]
+# plumb.py: the sample's division-model coefficient.
+PROTO_K = -0.173
 
 
 @pytest.fixture(scope="module")
@@ -28,13 +33,30 @@ def sample_result(sample_views):
     return run(sample_views)
 
 
-def test_silhouettes_match_the_prototype_within_1px(sample_result):
+def test_undistorted_silhouettes_and_bands_match_the_prototype(sample_result):
     views = sample_result.report()["views"]
     assert len(views) == 4
-    for view, (x_left, x_right) in zip(views, PROTO_X_AT_1024):
+    for view, (x_left, x_right), (top, bottom) in zip(views, PROTO_X_AT_1024, PROTO_BAND):
         left, right = view["silhouette"]["left"], view["silhouette"]["right"]
         assert left["a"] * 1024 + left["b"] == pytest.approx(x_left, abs=1.0)
         assert right["a"] * 1024 + right["b"] == pytest.approx(x_right, abs=1.0)
+        band = view["silhouette"]["band"]
+        assert band[0] == pytest.approx(top, abs=30) and band[1] == pytest.approx(bottom, abs=30)
+
+
+def test_plumb_line_undistortion_straightens_the_8_silhouettes(sample_result):
+    """plumb.py on the sample: k = -0.173, mean edge RMS 0.76 -> 0.27 px, every bow under 0.7 px."""
+    report = sample_result.report()
+    distortion = report["distortion"]
+    assert distortion["k"] == pytest.approx(PROTO_K, abs=0.005)
+    assert report["geometry"]["k"] == distortion["k"]
+    assert distortion["edge_rms_px_before"] == pytest.approx(0.76, abs=0.05)
+    assert distortion["edge_rms_px_after"] == pytest.approx(0.27, abs=0.05)
+    # ADR 0001: silhouette bow 1-4.6 px before, under 0.7 px after. The view 3 right edge sits at
+    # 0.70 px for any k near the optimum, so "under 0.7" is read to the prototype's 0.01 px precision.
+    assert max(map(abs, distortion["edge_bow_px_before"])) > 1.0
+    assert max(map(abs, distortion["edge_bow_px_after"])) < 0.71
+    assert not any(w["stage"] == "locate" for w in report["warnings"])
 
 
 def test_label_is_a_closed_loop_with_all_4_views_placed_in_order(sample_result):

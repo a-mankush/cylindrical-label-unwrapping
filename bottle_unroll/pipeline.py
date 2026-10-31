@@ -43,13 +43,15 @@ class Result:
     def report(self) -> dict:
         """Every estimated quantity, metric and warning, as plain JSON-ready data."""
         g = self.geometry
+        plumb = self.located.plumb_line
         views = []
         for i, sil in enumerate(self.located.silhouettes):
             alpha, beta = g.height_maps[i]
             views.append(dict(
                 view=i + 1,
                 silhouette=dict(left=dict(a=sil.left.a, b=sil.left.b), right=dict(a=sil.right.a, b=sil.right.b),
-                                band=list(sil.band), residual_px=list(sil.residual_px), half_width_px=sil.half_width),
+                                band=list(sil.band), residual_px=list(sil.residual_px), bow_px=list(sil.bow_px),
+                                half_width_px=sil.half_width),
                 distance_radii=g.poses[i].d,
                 placement_deg=math.degrees(g.placements[i]),
                 height_map=dict(alpha=alpha, beta=beta),
@@ -59,6 +61,9 @@ class Result:
                       residual_h_px=p.residual_h_px) for p in g.pairs]
         report = dict(
             views=views,
+            distortion=dict(k=self.located.k,
+                            edge_rms_px_before=plumb.rms_px[0], edge_rms_px_after=plumb.rms_px[1],
+                            edge_bow_px_before=plumb.bow_px[0], edge_bow_px_after=plumb.bow_px[1]),
             geometry=dict(
                 f_px=g.f, k=self.located.k, tilt_correction_deg=math.degrees(g.tilt_correction),
                 topology=g.topology, h_range_radii=list(g.h_range), px_per_radian=g.px_per_radian,
@@ -86,6 +91,10 @@ class Result:
             f"({r['label']['method']} composite)",
             f"Focal length f = {g['f_px']:.1f} px   distortion k = {g['k']:+.4f}   "
             f"tilt correction = {g['tilt_correction_deg']:+.2f} deg",
+            f"Distortion (division model, plumb-line): k = {r['distortion']['k']:+.4f}   silhouette edge RMS "
+            f"{r['distortion']['edge_rms_px_before']:.2f} -> {r['distortion']['edge_rms_px_after']:.2f} px   "
+            f"max bow {max(map(abs, r['distortion']['edge_bow_px_before'])):.2f} -> "
+            f"{max(map(abs, r['distortion']['edge_bow_px_after'])):.2f} px",
             f"Label h range = [{g['h_range_radii'][0]:+.4f}, {g['h_range_radii'][1]:+.4f}] radii   "
             f"sampling = {g['px_per_radian']:.1f} px per radian",
             "",
@@ -96,6 +105,7 @@ class Result:
             lines.append(f"  view {v['view']}: silhouettes x = {s['left']['a']:+.4f}*y + {s['left']['b']:.1f} | "
                          f"x = {s['right']['a']:+.4f}*y + {s['right']['b']:.1f}   band rows {s['band'][0]}-{s['band'][1]}   "
                          f"residual {s['residual_px'][0]:.2f}/{s['residual_px'][1]:.2f} px   "
+                         f"bow {s['bow_px'][0]:+.2f}/{s['bow_px'][1]:+.2f} px   "
                          f"d = {v['distance_radii']:.2f} r   placed at {v['placement_deg']:.2f} deg")
         lines += ["", "Pairs (theta_b = theta_a - dtheta, h_b = s*h_a + dh):"]
         for p in g["pairs"]:

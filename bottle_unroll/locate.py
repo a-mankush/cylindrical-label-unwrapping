@@ -14,8 +14,15 @@ Method:
                  robust line fit x = a*y + b. The silhouette band is the longest stretch where at least one
                  edge stays on its line (the lid step and the base rounding bend both edges at once).
 
-Later commits add the plumb-line undistortion and the re-find on undistorted views here; callers never
-see that ordering.
+  5. undistort   plumb-line: a straight cylinder's silhouettes are straight lines in an
+                 undistorted image, so the division-model k (camera model) that makes the 8 silhouettes
+                 straightest is the lens's radial distortion. k minimises the mean squared line residual of the
+                 8 edges' points, by 1-D bounded minimisation. At the bound, or with no drop in residual, the
+                 estimate is unreliable: warn and use k = 0.
+  6. re-find     steps 1-4 again on the undistorted views, so the lines, the silhouette band
+                 and everything downstream live in undistorted pixels.
+
+Callers never see that ordering: they get the undistorted views, k and the undistorted silhouettes.
 """
 from dataclasses import dataclass, field
 import itertools
@@ -25,6 +32,7 @@ import cv2
 import numpy as np
 
 from . import config as C
+from .camera import distort_points, undistort_points
 from .errors import PipelineError, Warning
 
 STAGE = "locate"
@@ -49,6 +57,7 @@ class Silhouette:
     right: Line
     band: tuple[int, int]            # first and last row of the silhouette band
     residual_px: tuple[float, float]  # RMS of the edge points about each line
+    bow_px: tuple[float, float] = (math.nan, math.nan)  # quadratic bend of each edge over the band (sagitta)
 
     @property
     def mid_row(self) -> float:
@@ -64,15 +73,34 @@ class Silhouette:
         return (self.right.x(self.mid_row) - self.left.x(self.mid_row)) / 2
 
 
+@dataclass(frozen=True)
+class PlumbLine:
+    """How straight the 8 silhouette edges (view 1 L, view 1 R, ..., view 4 R) were before and after undistortion."""
+
+    rms_px: tuple[float, float]                # RMS line residual over all 8 edges: before, after
+    bow_px: tuple[list[float], list[float]]    # each edge's bow: before, after
+
+
 @dataclass
 class Located:
-    views: list[np.ndarray]          # undistorted views (identical to the input until undistortion lands)
-    k: float                         # division-model distortion coefficient
-    silhouettes: list[Silhouette]
+    views: list[np.ndarray]          # undistorted views
+    k: float                         # division-model distortion coefficient (camera model)
+    silhouettes: list[Silhouette]    # in undistorted pixels
+    plumb_line: PlumbLine
     warnings: list[Warning] = field(default_factory=list)
 
 
 def locate(views: list[np.ndarray]) -> Located:
+    height, width = views[0].shape[:2]
+    _, edges = _find(views)
+    k, plumb_line, warnings = _plumb_line(edges, width, height)
+    undistorted = [_undistort(v, k) for v in views] if k else list(views)
+    silhouettes, _ = _find(undistorted)
+    return Located(views=undistorted, k=k, silhouettes=silhouettes, plumb_line=plumb_line, warnings=warnings)
+
+
+def _find(views: list[np.ndarray]) -> tuple[list[Silhouette], list[np.ndarray]]:
+    """Steps 1-4: each view's silhouette, and its 8 edges' points (x, y) over the band."""
     grays = [cv2.cvtColor(v, cv2.COLOR_BGR2GRAY) for v in views]
     blurred = [cv2.GaussianBlur(g, (0, 0), C.EDGE_BLUR_SIGMA_FRAC_W * g.shape[1]).astype(np.float32) for g in grays]
     candidates = [_candidate_runs(b) for b in blurred]
@@ -83,15 +111,16 @@ def locate(views: list[np.ndarray]) -> Located:
             raise PipelineError(STAGE, i + 1, len(runs), "no silhouette pair found (number of vertical edge runs)")
         per_view.append(pairs)
     chosen = _choose_across_views(per_view)
-    silhouettes = []
+    silhouettes, edges = [], []
     for i, (b, pair) in enumerate(zip(blurred, chosen)):
-        sil = _refine(b, pair)
+        sil, points = _refine(b, pair)
         height = b.shape[0]
         if sil.band[1] - sil.band[0] < C.MIN_BAND_FRAC_H * height:
             raise PipelineError(STAGE, i + 1, (sil.band[1] - sil.band[0]) / height,
                                 "silhouette band shorter than 6% of the image height (fraction of H)")
         silhouettes.append(sil)
-    return Located(views=list(views), k=0.0, silhouettes=silhouettes)
+        edges += points
+    return silhouettes, edges
 
 
 # ---------------------------------------------------------------- 1. candidate runs
@@ -235,7 +264,7 @@ def _longest_true_run(good: np.ndarray) -> np.ndarray:
     return lab == k
 
 
-def _refine(blurred: np.ndarray, pair: dict) -> Silhouette:
+def _refine(blurred: np.ndarray, pair: dict) -> tuple[Silhouette, list[np.ndarray]]:
     H, W = blurred.shape
     gx = cv2.Sobel(blurred, cv2.CV_32F, 1, 0, ksize=3)
     half_window = max(int(C.REFINE_HALF_WINDOW_FRAC_W * W), 4)
@@ -275,11 +304,73 @@ def _refine(blurred: np.ndarray, pair: dict) -> Silhouette:
     good = smooth_ok(onL | onR) & (rows >= min(topL, topR) - union_margin) & (rows <= max(botL, botR) + union_margin)
     run = _longest_true_run(good)
     if not run.any():
-        return Silhouette(Line(aL, bL), Line(aR, bR), (0, 0), (math.nan, math.nan))
+        return Silhouette(Line(aL, bL), Line(aR, bR), (0, 0), (math.nan, math.nan)), []
     y0, y1 = rows[run][[0, -1]]
     trim = int(C.BAND_TRIM * (y1 - y0))
     y0, y1 = y0 + trim, y1 - trim
     inside = (rows >= y0) & (rows <= y1)
     aL, bL, sL = _robust_line(rows[onL & inside], xL[onL & inside])
     aR, bR, sR = _robust_line(rows[onR & inside], xR[onR & inside])
-    return Silhouette(Line(aL, bL), Line(aR, bR), (int(y0), int(y1)), (sL, sR))
+    points = [np.stack([xs[inside & ~np.isnan(xs)], rows[inside & ~np.isnan(xs)]], 1) for xs in (xL, xR)]
+    bows = tuple(_bow(p) for p in points)
+    return Silhouette(Line(aL, bL), Line(aR, bR), (int(y0), int(y1)), (sL, sR), bows), points
+
+
+def _bow(points: np.ndarray) -> float:
+    """Sagitta of an edge: the quadratic coefficient of x(y) on the line's inliers, times the half-span squared."""
+    x, y = points[:, 0], points[:, 1]
+    a, b, sd = _robust_line(y, x)
+    keep = np.abs(x - (a * y + b)) < max(C.ROBUST_FIT_SIGMAS * sd, C.ROBUST_FIT_MIN_TOL_PX)
+    return float(np.polyfit(y[keep], x[keep], 2)[0] * (np.ptp(y[keep]) / 2) ** 2)
+
+
+# ---------------------------------------------------------------- 5. plumb-line undistortion
+def _plumb_line(edges: list[np.ndarray], width: int, height: int) -> tuple[float, PlumbLine, list[Warning]]:
+    """k minimising the 8 edges' mean squared line residual, with how straight the edges were before and after."""
+    def undistorted(k: float) -> list[np.ndarray]:
+        return [np.stack(undistort_points(p[:, 0], p[:, 1], k, width, height), 1) for p in edges]
+
+    def cost(k: float) -> float:
+        return float(np.mean([_robust_line(p[:, 1], p[:, 0])[2] ** 2 for p in undistorted(k)]))
+
+    bound = C.DISTORTION_K_BOUND
+    k = _minimise_bounded(cost, -bound, bound, C.DISTORTION_K_XTOL)
+    before, after = cost(0.0), cost(k)
+    warnings = []
+    if abs(k) > bound - C.DISTORTION_K_BOUND_MARGIN:
+        warnings.append(Warning(STAGE, "distortion estimate hit its bound; using k = 0 (no undistortion)", k))
+    elif not after < before:
+        warnings.append(Warning(STAGE, "distortion estimate does not straighten the silhouettes; "
+                                       "using k = 0 (no undistortion)", k))
+    if warnings:
+        k, after = 0.0, before
+    bows = ([_bow(p) for p in edges], [_bow(p) for p in undistorted(k)])
+    return k, PlumbLine((math.sqrt(before), math.sqrt(after)), bows), warnings
+
+
+def _minimise_bounded(f, lo: float, hi: float, xtol: float) -> float:
+    """Golden-section search for the minimum of f on [lo, hi]."""
+    g = (math.sqrt(5) - 1) / 2
+    a, b = lo, hi
+    c, d = b - g * (b - a), a + g * (b - a)
+    fc, fd = f(c), f(d)
+    while b - a > xtol:
+        if fc < fd:
+            b, d, fd = d, c, fc
+            c = b - g * (b - a)
+            fc = f(c)
+        else:
+            a, c, fc = c, d, fd
+            d = a + g * (b - a)
+            fd = f(d)
+    return (a + b) / 2
+
+
+def _undistort(view: np.ndarray, k: float) -> np.ndarray:
+    """Resample a view into undistorted pixels: each output pixel reads its distorted preimage."""
+    height, width = view.shape[:2]
+    yy, xx = np.mgrid[0:height, 0:width].astype(np.float64)
+    mx, my = distort_points(xx, yy, k, width, height)
+    mx, my = np.nan_to_num(mx, nan=-1.0), np.nan_to_num(my, nan=-1.0)
+    return cv2.remap(view, mx.astype(np.float32), my.astype(np.float32), cv2.INTER_LINEAR,
+                     borderMode=cv2.BORDER_CONSTANT, borderValue=0)

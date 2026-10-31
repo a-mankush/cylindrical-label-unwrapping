@@ -15,6 +15,12 @@ with normal n = K^T l. Then
   surface point     P(theta, h) = d*b + h*a + sin(theta)*e - cos(theta)*b,  e = a x b
   pixel             (u, v) = (f*Px/Pz + cx, f*Py/Pz + cy)
 With a = (0,1,0), b = (0,0,1) this is the ADR's u = cx + f sin(theta)/(d - cos(theta)), v = cy + f h/(d - cos(theta)).
+
+Lens distortion: one radial coefficient k of the division model, centred at the
+image centre c, with r normalised by the half-diagonal R = |c|:
+  undistort   p_u = c + (p_d - c) / (1 + k*r_d^2),   r_d = |p_d - c| / R      (k < 0: barrel)
+  distort     r_u = r_d / (1 + k*r_d^2)  solved for r_d:  r_d = (1 - sqrt(1 - 4*k*r_u^2)) / (2*k*r_u)
+The pinhole model above holds in undistorted pixels.
 """
 from dataclasses import dataclass
 
@@ -99,3 +105,23 @@ def pixel_to_cylinder(pose: CylinderPose, u, v):
 def _rotate(v: np.ndarray, axis: np.ndarray, angle: float) -> np.ndarray:
     """Rodrigues rotation of v about a unit axis."""
     return v * np.cos(angle) + np.cross(axis, v) * np.sin(angle) + axis * (axis @ v) * (1 - np.cos(angle))
+
+
+def undistort_points(x, y, k: float, width: int, height: int):
+    """Division model: distorted pixels (x, y) -> undistorted pixels."""
+    x, y = np.asarray(x, float), np.asarray(y, float)
+    cx, cy, R = width / 2, height / 2, np.hypot(width / 2, height / 2)
+    scale = 1.0 / (1.0 + k * ((x - cx) ** 2 + (y - cy) ** 2) / R ** 2)
+    return cx + (x - cx) * scale, cy + (y - cy) * scale
+
+
+def distort_points(x, y, k: float, width: int, height: int):
+    """Inverse of undistort_points: undistorted pixels -> distorted pixels (NaN where there is no preimage)."""
+    x, y = np.asarray(x, float), np.asarray(y, float)
+    cx, cy, R = width / 2, height / 2, np.hypot(width / 2, height / 2)
+    r_u = np.hypot(x - cx, y - cy) / R
+    disc = 1.0 - 4.0 * k * r_u ** 2
+    with np.errstate(divide="ignore", invalid="ignore"):
+        # r_d / r_u = (1 - sqrt(disc)) / (2 k r_u^2) = 2 / (1 + sqrt(disc)), stable as k -> 0 and r_u -> 0
+        scale = np.where(disc >= 0, 2.0 / (1.0 + np.sqrt(np.maximum(disc, 0))), np.nan)
+    return cx + (x - cx) * scale, cy + (y - cy) * scale
