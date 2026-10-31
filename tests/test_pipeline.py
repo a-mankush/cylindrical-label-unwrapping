@@ -99,5 +99,8 @@ def test_debug_returns_silhouette_overlays_and_unrolled_views(sample_views):
     result = run(sample_views, debug=True)
     for i in range(1, 5):
         assert result.debug[f"silhouettes_view{i}"].shape == sample_views[i - 1].shape
+        undistorted = result.debug[f"undistorted_view{i}"]
+        assert undistorted.shape == sample_views[i - 1].shape
+        assert not np.array_equal(undistorted, sample_views[i - 1])     # k != 0 on the sample
         unrolled = result.debug[f"unrolled_view{i}"]
         assert unrolled.ndim == 3 and unrolled.shape[0] == result.label.shape[0]

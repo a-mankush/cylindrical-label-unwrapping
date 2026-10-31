@@ -30,6 +30,7 @@ def test_cli_writes_label_and_reports_and_debug_figures(tmp_path):
     assert "focal" in proc.stderr                         # warnings also go to stderr
     for i in range(1, 5):
         assert (out / "debug" / f"silhouettes_view{i}.png").exists()
+        assert (out / "debug" / f"undistorted_view{i}.png").exists()
         assert (out / "debug" / f"unrolled_view{i}.png").exists()
 
 

@@ -147,6 +147,7 @@ def run(images: list[np.ndarray], *, debug: bool = False, baseline: bool = False
 def _debug_figures(located: Located, geometry: Geometry) -> dict[str, np.ndarray]:
     figures = {}
     for i, (view, sil) in enumerate(zip(located.views, located.silhouettes)):
+        figures[f"undistorted_view{i + 1}"] = view
         o = view.copy()
         thick = max(2, view.shape[1] // 800)
         y0, y1 = sil.band
