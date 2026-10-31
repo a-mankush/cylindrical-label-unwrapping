@@ -309,6 +309,8 @@ def _refine(blurred: np.ndarray, pair: dict) -> tuple[Silhouette, list[np.ndarra
     trim = int(C.BAND_TRIM * (y1 - y0))
     y0, y1 = y0 + trim, y1 - trim
     inside = (rows >= y0) & (rows <= y1)
+    if min((onL & inside).sum(), (onR & inside).sum()) < 2:     # one edge never straight inside the band
+        return Silhouette(Line(aL, bL), Line(aR, bR), (0, 0), (math.nan, math.nan)), []
     aL, bL, sL = _robust_line(rows[onL & inside], xL[onL & inside])
     aR, bR, sR = _robust_line(rows[onR & inside], xR[onR & inside])
     points = [np.stack([xs[inside & ~np.isnan(xs)], rows[inside & ~np.isnan(xs)]], 1) for xs in (xL, xR)]

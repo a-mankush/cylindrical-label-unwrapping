@@ -59,6 +59,23 @@ def test_plumb_line_undistortion_straightens_the_8_silhouettes(sample_result):
     assert not any(w["stage"] == "locate" for w in report["warnings"])
 
 
+def _barrel(view, k):
+    """Add barrel distortion: the output pixel p shows the input at c + (p - c) / (1 + k r^2), r over the half-diagonal."""
+    height, width = view.shape[:2]
+    cx, cy = width / 2, height / 2
+    y, x = np.mgrid[0:height, 0:width].astype(np.float32)
+    s = 1 / (1 + k * ((x - cx) ** 2 + (y - cy) ** 2) / (cx ** 2 + cy ** 2))
+    return cv2.remap(view, cx + (x - cx) * s, cy + (y - cy) * s, cv2.INTER_LINEAR)
+
+
+def test_distortion_beyond_the_search_bound_falls_back_to_k_0_with_a_warning(sample_views):
+    """The sample's own k = -0.17 plus another -0.5 of barrel needs a k outside [-0.5, 0.5]."""
+    report = run([_barrel(v, -0.5) for v in sample_views]).report()
+    assert report["distortion"]["k"] == 0.0
+    assert report["geometry"]["k"] == 0.0
+    assert any(w["stage"] == "locate" and "distortion" in w["message"] for w in report["warnings"])
+
+
 def test_label_is_a_closed_loop_with_all_4_views_placed_in_order(sample_result):
     report = sample_result.report()
     geometry = report["geometry"]
