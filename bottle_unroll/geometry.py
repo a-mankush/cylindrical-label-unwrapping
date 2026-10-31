@@ -25,8 +25,9 @@ Method (ADR 0001, as amended):
   4. checks     s within 0.95-1.05, |sum dh| <= 2% of the unrolled height, |delta| <= 5 deg, and the print's
                 horizontal lines straight in every view (the per-view tilt error that the overlaps, which only
                 see the sum of two views' errors, cannot). Each failure is a warning.
-  5. place      chained from view 1: Theta_1 = 0, Theta_{k+1} = Theta_k + dtheta_k; global height
-                h_G = alpha_k * h + beta_k; the label is a closed loop cut at view 1's centre.
+  5. place      least squares over all 4 pairs with Theta_1 + sigma*360 deg = Theta_4 + dtheta_41, so the
+                loop residual (angle, height drift, scale product) is spread evenly over the 4 seams; global
+                height h_G = alpha_k * h + beta_k; the label is a closed loop cut at view 1's centre.
 """
 from dataclasses import dataclass, field
 import math
@@ -130,11 +131,7 @@ def solve_geometry(located: Located) -> Geometry:
     if abs(delta) > C.MAX_TILT_CORRECTION:
         warnings.append(Warning(STAGE, "tilt correction is implausibly large (deg)", math.degrees(delta)))
 
-    placements, height_maps = [0.0], [(1.0, 0.0)]
-    for pair in pairs[:3]:
-        alpha, beta = height_maps[-1]
-        placements.append(placements[-1] + pair.dtheta)
-        height_maps.append((alpha / pair.s, beta - alpha * pair.dh / pair.s))
+    placements, height_maps = _place(pairs, sigma)
 
     bands = aligned.bands
     tops = [alpha * h0 + beta for (alpha, beta), (h0, _) in zip(height_maps, bands)]
@@ -305,6 +302,38 @@ def _solve_f_tilt(sils, aligned: _Aligned, sigma: int, width: int,
     if not solutions:
         return None
     return min(solutions, key=lambda s: drift_cost(*s))
+
+
+# ---------------------------------------------------------------- 5. placement
+def _place(pairs: list[PairAlignment], sigma: int) -> tuple[list[float], list[tuple[float, float]]]:
+    """Per view, its centre's label angle Theta_k and height map h_G = alpha_k * h + beta_k; view 1 fixed (0, 1, 0).
+
+    A label point is at theta_k = phi - Theta_k in view k, so each pair a -> b measures Theta_b - Theta_a = dtheta.
+    The 4->1 pair closes the loop one turn on: Theta_1 + sigma*360 deg - Theta_4 = dtheta_41. With 4->1 there
+    are 4 equations for Theta_2..4, solved by least squares, which spreads the loop residual evenly over all
+    four seams. Heights the same way: h_b = s*h_a + dh at one label point gives
+        ln alpha_b - ln alpha_a = -ln s,   beta_b - beta_a = -alpha_a * dh / s,
+    the scale product and height drift spread over all four seams too. Without 4->1 (an open strip) the 3
+    equations are exact: the views are chained 1 -> 2 -> 3 -> 4.
+    """
+    use = pairs if len(pairs) == 4 else pairs[:3]
+    rows = []
+    for p in use:
+        r = np.zeros(3)                       # unknowns: views 2, 3, 4
+        if p.b > 0:
+            r[p.b - 1] += 1
+        if p.a > 0:
+            r[p.a - 1] -= 1
+        rows.append(r)
+    M = np.array(rows)
+
+    def solve(y) -> np.ndarray:
+        return np.r_[0.0, np.linalg.lstsq(M, np.array(y, float), rcond=None)[0]]
+
+    theta = solve([p.dtheta - (sigma * 2 * np.pi if p.b == 0 else 0.0) for p in use])
+    alpha = np.exp(solve([-math.log(p.s) for p in use]))
+    beta = solve([-alpha[p.a] * p.dh / p.s for p in use])
+    return [float(t) for t in theta], [(float(a), float(b)) for a, b in zip(alpha, beta)]
 
 
 # ---------------------------------------------------------------- 4. geometry checks

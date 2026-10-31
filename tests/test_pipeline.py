@@ -174,3 +174,23 @@ def test_debug_returns_silhouette_overlays_and_unrolled_views(sample_views):
     for a, b in ((1, 2), (2, 3), (3, 4), (4, 1)):                  # the pair matches, side by side
         matches = result.debug[f"pair_matches_{a}_{b}"]
         assert matches.ndim == 3 and matches.shape[1] > matches.shape[0]
+
+
+# ---------------------------------------------------------------- loop placement
+def _seam_residuals_deg(report):
+    """Per pair, how far the placed angle step is from the measured one: (Theta_b - Theta_a) - dtheta."""
+    sign = 1 if report["geometry"]["direction"] == "forward" else -1
+    placements = [v["placement_deg"] for v in report["views"]]
+    placed = np.diff(placements + [placements[0] + sign * 360.0])
+    return placed - [p["dtheta_deg"] for p in report["geometry"]["pairs"]]
+
+
+def test_closed_loop_spreads_the_loop_residual_evenly_over_all_four_seams(sample_result):
+    """Least squares with Theta_1 + 360 = Theta_4 + dtheta_41, so 4->1 is placed like the others."""
+    report = sample_result.report()
+    assert report["views"][0]["placement_deg"] == 0.0           # the cut sits at view 1's centre
+    residuals = _seam_residuals_deg(report)
+    loop_residual = 360.0 - report["geometry"]["loop_sum_deg"]
+    assert residuals == pytest.approx([loop_residual / 4] * 4, abs=1e-6)
+    label = sample_result.label
+    assert label.shape[1] == pytest.approx(2 * np.pi * report["geometry"]["px_per_radian"], abs=1)   # 360 deg once
