@@ -2,7 +2,7 @@
 
 | Case | Checks passed | Result | Failing checks (measured vs truth, tolerance) |
 |---|---|---|---|
-| regression vs prototypes | 18/18 | pass | - |
+| regression vs prototypes | 37/40 | **FAIL** | s 2->3: 0.9962 vs 1 (±0.0025); max silhouette bow, plumb-line rows (px): 0.7025 vs 0.7 (below 0.7); max silhouette bow view 3, re-found band (px): 0.9727 vs 0.7 (below 0.7) |
 | p1 start view rotated (2,3,4,1) | 11/11 | pass | - |
 | p2 order reversed (4,3,2,1) | 11/11 | pass | - |
 | p3 per-view gains + cast | 13/13 | pass | - |
@@ -16,25 +16,47 @@
 
 | Case | Quantity | Truth | Measured | Error | Tolerance | Result |
 |---|---|---|---|---|---|---|
-| regression vs prototypes | horizontal half FOV from f (deg) | 25.64 | 25.82 | +0.18 | ±1 (prototype f 2550 px, rewrite 2530 px) | pass |
+| regression vs prototypes | horizontal half FOV from f (deg) | 25.21 | 25.82 | +0.611 | ±1 (reference f 2600 px, rewrite 2530 px) | pass |
+| regression vs prototypes | f (px) | 2600 | 2530 | -70.4 | - | info: reported only: the reference is approximate |
 | regression vs prototypes | tilt correction (deg) | -1.5 | -1.497 | +0.00312 | ±1 | pass |
-| regression vs prototypes | distortion k | -0.173 | -0.1759 | -0.00293 | - | info: reported only |
+| regression vs prototypes | distortion k | -0.173 | -0.1759 | -0.00293 | ±0.005 | pass |
 | regression vs prototypes | dtheta 1->2 (deg) | 84.76 | 84.99 | +0.232 | ±1 | pass |
+| regression vs prototypes | inliers 1->2 | 70 | 105 | +35 | at least 70 (reference 70-446 per pair) | pass |
+| regression vs prototypes | s 1->2 | 1 | 1.001 | +0.00135 | ±0.0025 (within 0.25 % of 1) | pass |
+| regression vs prototypes | h residual 1->2 (px) | 1 | 0.3063 | -0.694 | at most 1 (reference 0.5-1.0 px) | pass |
+| regression vs prototypes | theta residual 1->2 (px) | 2.7 | 1.752 | -0.948 | at most 2.7 (reference 2.2-2.7 px) | pass |
 | regression vs prototypes | dtheta 2->3 (deg) | 97.36 | 97.75 | +0.386 | ±1 | pass |
+| regression vs prototypes | inliers 2->3 | 70 | 433 | +363 | at least 70 (reference 70-446 per pair) | pass |
+| regression vs prototypes | s 2->3 | 1 | 0.9962 | -0.00382 | ±0.0025 (within 0.25 % of 1) | **FAIL** |
+| regression vs prototypes | h residual 2->3 (px) | 1 | 0.2194 | -0.781 | at most 1 (reference 0.5-1.0 px) | pass |
+| regression vs prototypes | theta residual 2->3 (px) | 2.7 | 1.308 | -1.39 | at most 2.7 (reference 2.2-2.7 px) | pass |
 | regression vs prototypes | dtheta 3->4 (deg) | 80.3 | 80.55 | +0.25 | ±1 | pass |
+| regression vs prototypes | inliers 3->4 | 70 | 449 | +379 | at least 70 (reference 70-446 per pair) | pass |
+| regression vs prototypes | s 3->4 | 1 | 1.001 | +0.00118 | ±0.0025 (within 0.25 % of 1) | pass |
+| regression vs prototypes | h residual 3->4 (px) | 1 | 0.2748 | -0.725 | at most 1 (reference 0.5-1.0 px) | pass |
+| regression vs prototypes | theta residual 3->4 (px) | 2.7 | 1.547 | -1.15 | at most 2.7 (reference 2.2-2.7 px) | pass |
 | regression vs prototypes | dtheta 4->1 (deg) | 96.34 | 96.74 | +0.401 | ±1 | pass |
+| regression vs prototypes | inliers 4->1 | 70 | 73 | +3 | at least 70 (reference 70-446 per pair) | pass |
+| regression vs prototypes | s 4->1 | 1 | 1.002 | +0.00179 | ±0.0025 (within 0.25 % of 1) | pass |
+| regression vs prototypes | h residual 4->1 (px) | 1 | 0.6843 | -0.316 | at most 1 (reference 0.5-1.0 px) | pass |
+| regression vs prototypes | theta residual 4->1 (px) | 2.7 | 1.57 | -1.13 | at most 2.7 (reference 2.2-2.7 px) | pass |
+| regression vs prototypes | max silhouette bow, plumb-line rows (px) | 0.7 | 0.7025 | +0.00246 | below 0.7 (target) | **FAIL** |
 | regression vs prototypes | tilt view 1 (deg) | -2.07 | -2.015 | +0.0545 | ±1 | pass |
 | regression vs prototypes | silhouette residual view 1 left (px) | 0.44 | 0.4284 | -0.0116 | ±1 | pass |
 | regression vs prototypes | silhouette residual view 1 right (px) | 0.31 | 0.334 | +0.024 | ±1 | pass |
+| regression vs prototypes | max silhouette bow view 1, re-found band (px) | 0.7 | 0.5325 | -0.167 | below 0.7 (target) | pass |
 | regression vs prototypes | tilt view 2 (deg) | -3.48 | -3.403 | +0.0774 | ±1 | pass |
 | regression vs prototypes | silhouette residual view 2 left (px) | 0.25 | 0.2437 | -0.00626 | ±1 | pass |
 | regression vs prototypes | silhouette residual view 2 right (px) | 0.2 | 0.2062 | +0.00619 | ±1 | pass |
+| regression vs prototypes | max silhouette bow view 2, re-found band (px) | 0.7 | 0.3209 | -0.379 | below 0.7 (target) | pass |
 | regression vs prototypes | tilt view 3 (deg) | -2.26 | -2.198 | +0.0617 | ±1 | pass |
 | regression vs prototypes | silhouette residual view 3 left (px) | 0.28 | 0.2591 | -0.0209 | ±1 | pass |
 | regression vs prototypes | silhouette residual view 3 right (px) | 0.34 | 0.3423 | +0.00235 | ±1 | pass |
+| regression vs prototypes | max silhouette bow view 3, re-found band (px) | 0.7 | 0.9727 | +0.273 | below 0.7 (target) | **FAIL** |
 | regression vs prototypes | tilt view 4 (deg) | -3.06 | -2.93 | +0.13 | ±1 | pass |
 | regression vs prototypes | silhouette residual view 4 left (px) | 0.3 | 0.3036 | +0.00364 | ±1 | pass |
 | regression vs prototypes | silhouette residual view 4 right (px) | 0.35 | 0.3363 | -0.0137 | ±1 | pass |
+| regression vs prototypes | max silhouette bow view 4, re-found band (px) | 0.7 | 0.6381 | -0.0619 | below 0.7 (target) | pass |
 | p1 start view rotated (2,3,4,1) | f (px) | 2530 | 2530 | +0 | ±12.65 (+-0.5%) | pass |
 | p1 start view rotated (2,3,4,1) | dtheta 1->2 (deg) | 97.75 | 97.75 | +0 | ±0.1 (unperturbed 2->3) | pass |
 | p1 start view rotated (2,3,4,1) | dtheta 2->3 (deg) | 80.55 | 80.55 | +0 | ±0.1 (unperturbed 3->4) | pass |
