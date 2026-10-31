@@ -51,6 +51,7 @@ class Result:
                 silhouette=dict(left=dict(a=sil.left.a, b=sil.left.b), right=dict(a=sil.right.a, b=sil.right.b),
                                 band=list(sil.band), residual_px=list(sil.residual_px), half_width_px=sil.half_width),
                 distance_radii=g.poses[i].d,
+                tilt_deg=math.degrees(math.asin(-g.poses[i].a[2])),   # the axis' tilt; look-down is negative
                 placement_deg=math.degrees(g.placements[i]),
                 height_map=dict(alpha=alpha, beta=beta),
             ))

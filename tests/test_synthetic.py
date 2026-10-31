@@ -49,3 +49,25 @@ def test_true_pose_unroll_returns_the_texture_to_prototype_precision():
     rms = float(np.sqrt((shifts ** 2).sum(axis=1).mean()))
     assert rms < 0.3                     # prototype: 0.18-0.21 px RMS at the true pose
     assert np.abs(shifts).max() < 1.5    # prototype: max <= 1 px
+
+
+def test_render_is_sample_like_and_deterministic_with_a_busy_variant():
+    views, truth = synthetic.render(scale=0.25)
+    again, _ = synthetic.render(scale=0.25)
+    busy, _ = synthetic.render(background="busy", scale=0.25)
+    assert len(views) == 4 and all(np.array_equal(a, b) for a, b in zip(views, again))
+    assert views[0].shape == (512, 612, 3) and truth.f == pytest.approx(2700 * 0.25)
+
+    # scene: dTheta 85/97/80/98 deg, 3 deg look-down, axis +12.3/-6.1/+3.3/-10.2 % of W off-centre
+    assert truth.delta_theta_deg == pytest.approx((85, 97, 80, 98))
+    assert [v.tilt_deg for v in truth.views] == pytest.approx([-3.0] * 4, abs=0.05)
+    assert [v.axis_offset_frac_w * 100 for v in truth.views] == pytest.approx([12.3, -6.1, 3.3, -10.2], abs=0.1)
+
+    for view, busy_view in zip(views, busy):
+        hsv = cv2.cvtColor(view, cv2.COLOR_BGR2HSV)
+        magenta = cv2.inRange(hsv, (140, 120, 80), (165, 255, 255)) > 0
+        assert 0.002 < magenta.mean() < 0.05                        # the lid, and nothing else
+        background = np.concatenate([view[:, :40], view[:, -40:]], axis=1)
+        assert np.median(background) < 80                          # dark, like the real rig
+        assert np.median(np.concatenate([busy_view[:, :40], busy_view[:, -40:]], axis=1)) > 60
+        assert not np.array_equal(view, busy_view)
