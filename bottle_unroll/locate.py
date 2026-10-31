@@ -99,7 +99,10 @@ def locate(views: list[np.ndarray]) -> Located:
     _, edges = _find(views)
     k, plumb_line, warnings = _plumb_line(edges, width, height)
     undistorted = [_undistort(v, k) for v in views] if k else list(views)
-    silhouettes, _ = _find(undistorted)
+    try:
+        silhouettes, _ = _find(undistorted)
+    except PipelineError as err:
+        raise err.after(warnings) from None
     return Located(views=undistorted, k=k, silhouettes=silhouettes, plumb_line=plumb_line, warnings=warnings)
 
 

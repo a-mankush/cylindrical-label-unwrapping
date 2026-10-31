@@ -33,6 +33,8 @@ def main(argv: list[str] | None = None) -> int:
     try:
         result = run(images, debug=args.debug, baseline=args.baseline)
     except PipelineError as err:
+        for w in err.warnings:
+            print(f"warning: {w}", file=sys.stderr)
         print(f"error: {err}", file=sys.stderr)
         return 1
 

@@ -159,7 +159,10 @@ def run(images: list[np.ndarray], *, debug: bool = False, baseline: bool = False
     if len(images) != 4:
         raise PipelineError("input", None, len(images), "exactly 4 views are required (A1)")
     located = locate(images)
-    geometry = solve_geometry(located)
+    try:
+        geometry = solve_geometry(located)
+    except PipelineError as err:
+        raise err.after(located.warnings) from None
     layers = [unroll(view, pose, *geometry.view_coords(k))
               for k, (view, pose) in enumerate(zip(located.views, geometry.poses))]
     comp = composite(layers, geometry, CHOSEN)

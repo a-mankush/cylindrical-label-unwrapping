@@ -8,6 +8,9 @@ import sys
 import cv2
 import numpy as np
 
+from tests.test_pipeline import _distort
+from tools import synthetic
+
 ROOT = Path(__file__).resolve().parents[1]
 SAMPLE = ROOT / "samples"
 
@@ -56,3 +59,20 @@ def test_cli_exits_1_naming_stage_view_and_value_when_a_view_has_no_bottle(tmp_p
 
 def test_cli_rejects_unknown_flags(tmp_path):
     assert cli(SAMPLE, "-o", tmp_path, "--focal", "2600").returncode != 0
+
+
+def test_cli_prints_the_warnings_collected_before_an_error_then_exits_1(tmp_path):
+    """A lens beyond the search bound warns in Locate (k = 0); swapping views 2 and 3 then leaves
+    1->2 without an overlap, an error in Solve Geometry. The Locate warning still reaches stderr, before the error."""
+    views, _ = synthetic.render(taper_deg=0.0, background="busy", scale=0.5)
+    src = tmp_path / "in"
+    src.mkdir()
+    for name, view in zip("abcd", (views[0], views[2], views[1], views[3])):
+        cv2.imwrite(str(src / f"{name}.png"), _distort(view, 0.55))
+    proc = cli(src, "-o", tmp_path / "out")
+    assert proc.returncode == 1
+    lines = proc.stderr.splitlines()
+    warning = next(i for i, line in enumerate(lines) if line.startswith("warning:") and "bound" in line)
+    error = next(i for i, line in enumerate(lines) if line.startswith("error:"))
+    assert "[locate]" in lines[warning] and "[solve_geometry]" in lines[error]
+    assert warning < error
