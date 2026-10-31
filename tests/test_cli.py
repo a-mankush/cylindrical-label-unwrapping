@@ -28,12 +28,14 @@ def test_cli_writes_label_and_reports_and_debug_figures(tmp_path):
     assert report["geometry"]["topology"] == "closed loop"
     text = (out / "report.txt").read_text(encoding="utf-8")
     assert "Focal length f =" in text and "tilt correction" in text
+    assert "Topology: closed loop" in text and "Label h range" in text and "Placement" in text
     for w in report["warnings"]:                          # warnings also go to stderr
         assert w["message"] in proc.stderr
     for i in range(1, 5):
         assert (out / "debug" / f"silhouettes_view{i}.png").exists()
         assert (out / "debug" / f"undistorted_view{i}.png").exists()
         assert (out / "debug" / f"unrolled_view{i}.png").exists()
+        assert (out / "debug" / f"label_rows_view{i}.png").exists()
     for a, b in ((1, 2), (2, 3), (3, 4), (4, 1)):
         assert (out / "debug" / f"pair_matches_{a}_{b}.png").exists()
 

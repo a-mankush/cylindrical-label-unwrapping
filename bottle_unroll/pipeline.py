@@ -102,8 +102,10 @@ class Result:
             f"{r['distortion']['edge_rms_px_before']:.2f} -> {r['distortion']['edge_rms_px_after']:.2f} px   "
             f"max bow {max(map(abs, r['distortion']['edge_bow_px_before'])):.2f} -> "
             f"{max(map(abs, r['distortion']['edge_bow_px_after'])):.2f} px",
-            f"Label h range = [{g['h_range_radii'][0]:+.4f}, {g['h_range_radii'][1]:+.4f}] radii   "
-            f"sampling = {g['px_per_radian']:.1f} px per radian",
+            f"Label h range = [{g['h_range_radii'][0]:+.4f}, {g['h_range_radii'][1]:+.4f}] radii "
+            f"(from {g['h_range_source']})   sampling = {g['px_per_radian']:.1f} px per radian",
+            f"Placement (cut at view 1's centre): " + "   ".join(
+                f"view {v['view']} at {v['placement_deg']:.2f} deg" for v in r["views"]),
             "",
             "Views:",
         ]
@@ -115,7 +117,8 @@ class Result:
                          f"bow {s['bow_px'][0]:+.2f}/{s['bow_px'][1]:+.2f} px   "
                          f"d = {v['distance_radii']:.2f} r   tilt {v['tilt_deg']:+.2f} deg   "
                          f"print-line bow {v['print_line_bow_px']:+.2f} px   "
-                         f"placed at {v['placement_deg']:.2f} deg")
+                         f"placed at {v['placement_deg']:.2f} deg   label rows on the axis "
+                         f"{v['label_rows_on_axis'][0]:.0f}-{v['label_rows_on_axis'][1]:.0f}")
         lines += ["", "Pairs (theta_b = theta_a - dtheta, h_b = s*h_a + dh):"]
         for p in g["pairs"]:
             lines.append(f"  {p['from']}->{p['to']}: dtheta {p['dtheta_deg']:.2f} deg   dh {p['dh_radii']:+.4f} r   "
@@ -165,6 +168,7 @@ def _debug_figures(located: Located, geometry: Geometry) -> dict[str, np.ndarray
         for y in (y0, y1):
             cv2.line(o, (round(sil.left.x(y)) - 30, y), (round(sil.right.x(y)) + 30, y), (0, 255, 255), thick)
         figures[f"silhouettes_view{i + 1}"] = o
+        figures[f"label_rows_view{i + 1}"] = _label_rows_figure(view, geometry, i)
     step = 1.0 / geometry.px_per_radian
     theta = np.arange(-C.USABLE_THETA, C.USABLE_THETA, step)
     _, h = geometry.label_grid()
@@ -174,6 +178,18 @@ def _debug_figures(located: Located, geometry: Geometry) -> dict[str, np.ndarray
     for pair in geometry.pairs:
         figures[f"pair_matches_{pair.a + 1}_{pair.b + 1}"] = _pair_matches_figure(geometry.aligned_views, pair)
     return figures
+
+
+def _label_rows_figure(view: np.ndarray, geometry: Geometry, k: int) -> np.ndarray:
+    """The view with the label's top and bottom rows drawn across the visible surface: the h range acceptance check."""
+    o = view.copy()
+    pose, (alpha, beta) = geometry.poses[k], geometry.height_maps[k]
+    theta = np.linspace(-pose.visible_half_angle, pose.visible_half_angle, 200)
+    for h in geometry.h_range:
+        u, v = project(pose, theta, np.full_like(theta, (h - beta) / alpha))
+        cv2.polylines(o, [np.int32(np.stack([u, v], 1))], False, (255, 0, 255), max(2, view.shape[1] // 800),
+                      cv2.LINE_AA)
+    return o
 
 
 def _pair_matches_figure(aligned_views: list[np.ndarray], pair) -> np.ndarray:
