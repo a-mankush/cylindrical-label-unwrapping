@@ -128,11 +128,29 @@ def test_label_is_a_closed_loop_with_all_4_views_placed_in_order(sample_result):
     assert covered.all()                            # every angle comes from some view
 
 
-def test_fallback_focal_length_is_used_and_reported_as_a_warning(sample_result, sample_views):
+# geom_check.py on the undistorted sample (out_geom_undist, run at f = 2550 and a -1.5 deg shared tilt
+# correction, where its scans put loop closure and zero height drift): per pair 70-446 inliers, s within
+# 0.25 % of 1, h residual 0.65-1.03 px and theta residual 2.2-2.7 px RMS (at 700 px per radian).
+PROTO_F, PROTO_TILT_CORRECTION_DEG = 2550, -1.5
+PROTO_INLIERS = {(1, 2): 94, (2, 3): 446, (3, 4): 405, (4, 1): 70}
+PROTO_S = {(1, 2): 1.0012, (2, 3): 0.9980, (3, 4): 1.0002, (4, 1): 1.0024}
+
+
+def test_focal_length_and_tilt_correction_are_solved_from_loop_closure_and_height_drift(sample_result):
     report = sample_result.report()
-    height, width = sample_views[0].shape[:2]
-    assert report["geometry"]["f_px"] == pytest.approx(1.2 * max(width, height))
-    assert any(w["stage"] == "solve_geometry" and "focal" in w["message"] for w in report["warnings"])
+    geometry = report["geometry"]
+    assert geometry["f_px"] == pytest.approx(PROTO_F, rel=0.03)
+    assert geometry["tilt_correction_deg"] == pytest.approx(PROTO_TILT_CORRECTION_DEG, abs=0.5)
+    assert geometry["loop_sum_deg"] == pytest.approx(360, abs=0.5)
+    assert geometry["direction"] == "forward"
+    for pair in geometry["pairs"]:
+        assert pair["inliers"] >= 0.7 * PROTO_INLIERS[(pair["from"], pair["to"])]
+        # within 0.002 of the prototype, about 1 px over the label height. The distance re-read after the tilt
+        # correction (needed for the tapered P7) moves 2->3 to about 0.996, just past the prototype's 0.25 %.
+        assert pair["s"] == pytest.approx(PROTO_S[(pair["from"], pair["to"])], abs=0.002)
+        assert pair["residual_h_px"] < 1.1
+        assert pair["residual_theta_px"] < 3.0
+    assert not any(w["stage"] == "solve_geometry" for w in report["warnings"])
 
 
 def test_a_view_without_a_bottle_is_an_error_naming_the_stage_view_and_value(sample_views):
@@ -153,3 +171,6 @@ def test_debug_returns_silhouette_overlays_and_unrolled_views(sample_views):
         assert not np.array_equal(undistorted, sample_views[i - 1])     # k != 0 on the sample
         unrolled = result.debug[f"unrolled_view{i}"]
         assert unrolled.ndim == 3 and unrolled.shape[0] == result.label.shape[0]
+    for a, b in ((1, 2), (2, 3), (3, 4), (4, 1)):                  # the pair matches, side by side
+        matches = result.debug[f"pair_matches_{a}_{b}"]
+        assert matches.ndim == 3 and matches.shape[1] > matches.shape[0]

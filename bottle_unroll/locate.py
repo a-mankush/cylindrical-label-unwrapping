@@ -34,6 +34,7 @@ import numpy as np
 from . import config as C
 from .camera import distort_points, undistort_points
 from .errors import PipelineError, Warning
+from .solvers import minimise_bounded
 
 STAGE = "locate"
 
@@ -341,7 +342,7 @@ def _plumb_line(edges: list[np.ndarray], width: int, height: int) -> tuple[float
         return float(np.mean([_robust_line(p[:, 1], p[:, 0])[2] ** 2 for p in undistorted(k)]))
 
     bound = C.DISTORTION_K_BOUND
-    k = _minimise_bounded(cost, -bound, bound, C.DISTORTION_K_XTOL)
+    k = minimise_bounded(cost, -bound, bound, C.DISTORTION_K_XTOL)
     before, after = cost(0.0), cost(k)
     warnings = []
     if abs(k) > bound - C.DISTORTION_K_BOUND_MARGIN:
@@ -353,24 +354,6 @@ def _plumb_line(edges: list[np.ndarray], width: int, height: int) -> tuple[float
         k, after = 0.0, before
     bows = ([_bow(p) for p in edges], [_bow(p) for p in undistorted(k)])
     return k, PlumbLine((math.sqrt(before), math.sqrt(after)), bows), warnings
-
-
-def _minimise_bounded(f, lo: float, hi: float, xtol: float) -> float:
-    """Golden-section search for the minimum of f on [lo, hi]."""
-    g = (math.sqrt(5) - 1) / 2
-    a, b = lo, hi
-    c, d = b - g * (b - a), a + g * (b - a)
-    fc, fd = f(c), f(d)
-    while b - a > xtol:
-        if fc < fd:
-            b, d, fd = d, c, fc
-            c = b - g * (b - a)
-            fc = f(c)
-        else:
-            a, c, fc = c, d, fd
-            d = a + g * (b - a)
-            fd = f(d)
-    return (a + b) / 2
 
 
 def _undistort(view: np.ndarray, k: float) -> np.ndarray:

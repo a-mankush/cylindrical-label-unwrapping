@@ -50,7 +50,10 @@ def pose_from_silhouette(left, right, mid_row: float, f: float, width: int, heig
     """Pose of the cylinder from its two silhouette lines x = a*y + b (left, right).
 
     tilt_correction (radians) rotates the axis about e: a shared correction for the silhouettes'
-    biased tilt (ADR 0001), solved later from loop closure and zero height drift.
+    biased tilt (ADR 0001), solved later from loop closure and zero height drift. The corrected axis no
+    longer fits both silhouette lines exactly (on a slightly tapered body they converge, which is what
+    biased the tilt), so the distance is then re-read from the silhouettes' width at the middle row:
+    the unit radius is the body's radius there, the view's own normalisation (A12).
     """
     cx, cy = width / 2, height / 2
     K = np.array([[f, 0, cx], [0, f, cy], [0, 0, 1.0]])
@@ -79,7 +82,23 @@ def pose_from_silhouette(left, right, mid_row: float, f: float, width: int, heig
         e = -e
     if tilt_correction:
         a, b = _rotate(a, e, tilt_correction), _rotate(b, e, tilt_correction)
+        half_width = (right.x(mid_row) - left.x(mid_row)) / 2
+        rho = _rho_from_width(b, e, half_width / f, (mid_row - cy) / f)
     return CylinderPose(a=a, b=b, e=e, d=1.0 / rho, f=f, cx=cx, cy=cy)
+
+
+def _rho_from_width(b: np.ndarray, e: np.ndarray, w: float, y: float) -> float:
+    """rho = r/d of the cylinder with axis frame (b, e) whose silhouettes are 2w apart at normalised row y.
+
+    The tangent planes through the camera centre have normals n = rho*b +- sqrt(1 - rho^2)*e. On the
+    normalised image row y, plane n meets x = -(n_y*y + n_z)/n_x. With t = rho/sqrt(1 - rho^2),
+    B = b_y*y + b_z and E = e_y*y + e_z, the two silhouettes are 2t|B*e_x - E*b_x| / (e_x^2 - t^2*b_x^2)
+    apart. Setting that to 2w gives w*b_x^2*t^2 + K*t - w*e_x^2 = 0 with K = |B*e_x - E*b_x|, whose
+    positive root, written in its cancellation-free form, is t below.
+    """
+    k = abs((b[1] * y + b[2]) * e[0] - (e[1] * y + e[2]) * b[0])
+    t = 2 * w * e[0] ** 2 / (k + np.sqrt(k * k + 4 * w * w * b[0] ** 2 * e[0] ** 2))
+    return float(t / np.sqrt(1 + t * t))
 
 
 def project(pose: CylinderPose, theta, h):

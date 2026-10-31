@@ -56,6 +56,7 @@ class Result:
                 tilt_deg=math.degrees(math.asin(-g.poses[i].a[2])),   # the axis' tilt; look-down is negative
                 placement_deg=math.degrees(g.placements[i]),
                 height_map=dict(alpha=alpha, beta=beta),
+                print_line_bow_px=g.line_bow_px[i],
             ))
         pairs = [dict(**{"from": p.a + 1, "to": p.b + 1}, dtheta_deg=math.degrees(p.dtheta), dh_radii=p.dh, s=p.s,
                       inliers=p.inliers, matches=p.matches, residual_theta_px=p.residual_theta_px,
@@ -67,7 +68,8 @@ class Result:
                             edge_bow_px_before=plumb.bow_px[0], edge_bow_px_after=plumb.bow_px[1]),
             geometry=dict(
                 f_px=g.f, k=self.located.k, tilt_correction_deg=math.degrees(g.tilt_correction),
-                topology=g.topology, h_range_radii=list(g.h_range), px_per_radian=g.px_per_radian,
+                direction=g.direction, topology=g.topology, h_range_radii=list(g.h_range),
+                px_per_radian=g.px_per_radian,
                 loop_sum_deg=sum(p["dtheta_deg"] for p in pairs), pairs=pairs,
             ),
             label=dict(method=self.composite.method, width_px=int(self.label.shape[1]),
@@ -88,7 +90,8 @@ class Result:
         lines = [
             "Bottle unroll report",
             "",
-            f"Topology: {g['topology']}   label {r['label']['width_px']} x {r['label']['height_px']} px "
+            f"Topology: {g['topology']}   direction: {g['direction']}   "
+            f"label {r['label']['width_px']} x {r['label']['height_px']} px "
             f"({r['label']['method']} composite)",
             f"Focal length f = {g['f_px']:.1f} px   distortion k = {g['k']:+.4f}   "
             f"tilt correction = {g['tilt_correction_deg']:+.2f} deg",
@@ -107,7 +110,9 @@ class Result:
                          f"x = {s['right']['a']:+.4f}*y + {s['right']['b']:.1f}   band rows {s['band'][0]}-{s['band'][1]}   "
                          f"residual {s['residual_px'][0]:.2f}/{s['residual_px'][1]:.2f} px   "
                          f"bow {s['bow_px'][0]:+.2f}/{s['bow_px'][1]:+.2f} px   "
-                         f"d = {v['distance_radii']:.2f} r   placed at {v['placement_deg']:.2f} deg")
+                         f"d = {v['distance_radii']:.2f} r   tilt {v['tilt_deg']:+.2f} deg   "
+                         f"print-line bow {v['print_line_bow_px']:+.2f} px   "
+                         f"placed at {v['placement_deg']:.2f} deg")
         lines += ["", "Pairs (theta_b = theta_a - dtheta, h_b = s*h_a + dh):"]
         for p in g["pairs"]:
             lines.append(f"  {p['from']}->{p['to']}: dtheta {p['dtheta_deg']:.2f} deg   dh {p['dh_radii']:+.4f} r   "
@@ -163,7 +168,27 @@ def _debug_figures(located: Located, geometry: Geometry) -> dict[str, np.ndarray
     for i, (view, pose) in enumerate(zip(located.views, geometry.poses)):
         alpha, beta = geometry.height_maps[i]
         figures[f"unrolled_view{i + 1}"] = unroll(view, pose, theta[None, :], ((h - beta) / alpha)[:, None])
+    for pair in geometry.pairs:
+        figures[f"pair_matches_{pair.a + 1}_{pair.b + 1}"] = _pair_matches_figure(geometry.aligned_views, pair)
     return figures
+
+
+def _pair_matches_figure(aligned_views: list[np.ndarray], pair) -> np.ndarray:
+    """The two unrolled views the pair was aligned on, side by side, with a line per RANSAC inlier."""
+    left, right = aligned_views[pair.a], aligned_views[pair.b]
+    rows = max(left.shape[0], right.shape[0])
+    canvas = np.zeros((rows, left.shape[1] + right.shape[1], 3), np.uint8)
+    canvas[:left.shape[0], :left.shape[1]] = left
+    canvas[:right.shape[0], left.shape[1]:] = right
+    for (xa, ya), (xb, yb) in zip(pair.points_a, pair.points_b):
+        a, b = (round(xa), round(ya)), (round(xb) + left.shape[1], round(yb))
+        cv2.line(canvas, a, b, (0, 255, 0), 1, cv2.LINE_AA)
+        cv2.circle(canvas, a, 3, (0, 0, 255), -1)
+        cv2.circle(canvas, b, 3, (0, 0, 255), -1)
+    label = (f"{pair.a + 1}->{pair.b + 1}: dtheta {math.degrees(pair.dtheta):.2f} deg  s {pair.s:.4f}  "
+             f"inliers {pair.inliers}/{pair.matches}")
+    cv2.putText(canvas, label, (10, 30), cv2.FONT_HERSHEY_SIMPLEX, 0.8, (0, 255, 255), 2, cv2.LINE_AA)
+    return canvas
 
 
 def _json_default(x):

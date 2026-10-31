@@ -50,12 +50,32 @@ DISTORTION_K_NEGLIGIBLE = 0.01          # |k| below this with no residual drop i
 FALLBACK_F_FRAC = 1.2                   # f = 1.2 * max(W, H) when loop closure can't be solved
 USABLE_THETA = math.radians(60)         # usable band of each unrolled view, +-60 deg
 UNROLL_OVERSAMPLE = 1.0                 # label px per radian = this x the median silhouette half-width (px)
+ALIGN_THETA = math.radians(80)          # pairs are aligned on unrolls over +-80 deg: the overlaps reach
+ALIGN_SILHOUETTE_MARGIN = math.radians(2)  # past the usable +-60 deg, but stop this short of the silhouette
 RATIO_TEST = 0.75                       # Lowe's ratio for SIFT matches
 RANSAC_ITERATIONS = 4000
 RANSAC_SEED = 0                         # deterministic runs
 RANSAC_TOL_RADII = 0.01                 # inlier tolerance in unrolled space, in bottle radii
 RANSAC_MIN_DH_RADII = 0.04              # two RANSAC samples must differ this much in height
 MIN_INLIERS = 15                        # fewer on a non-wrap pair is an error
+
+SOLVE_ROUNDS = 2                        # align -> solve (f, tilt) rounds before the final alignment
+F_BOUND_FRAC = (0.5, 3.0)               # f searched in [0.5, 3] * max(W, H); no root there -> fallback
+F_XTOL_FRAC = 1e-4                      # bisection tolerance on f, as a fraction of max(W, H)
+F_SCAN_POINTS = 25                      # loop closure scanned at this many f (log-spaced) for sign changes
+TILT_SEARCH = math.radians(15)          # shared tilt correction searched in +-15 deg ...
+TILT_XTOL = math.radians(0.005)         # ... to this tolerance
+MAX_TILT_CORRECTION = math.radians(5)   # |tilt correction| above 5 deg is a warning
+MAX_SCALE_ERROR = 0.05                  # s outside 0.95-1.05 is a warning
+MAX_LOOP_DH_FRAC = 0.02                 # |sum dh| above 2% of the unrolled height is a warning
+
+# straight print lines per view (ADR 0001: catches the per-view tilt error the overlaps cannot see)
+BOW_HALF_THETA = math.radians(45)       # lines followed over +-45 deg of each unroll
+BOW_STRIP_RADII = 0.12                  # column strip width (strips overlap by half)
+BOW_MAX_STEP_RADII = 0.06               # largest height step searched between neighbouring strips
+BOW_MIN_CORRELATION = 0.3               # a step counts only if the two profiles correlate at least this well
+MAX_PRINT_LINE_BOW_RADII = 0.02         # sagitta above 2% of the radius is a warning: about 5 deg of one view's
+                                        # tilt error (a 3 deg error reads 0.012 on the synthetic render)
 
 # ---------------------------------------------------------------- Composite
 FEATHER_TAU = math.radians(0.7)         # baseline soft nearest-centre feather
