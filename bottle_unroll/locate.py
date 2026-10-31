@@ -287,6 +287,8 @@ def _refine(blurred: np.ndarray, pair: dict) -> tuple[Silhouette, list[np.ndarra
         have = ~np.isnan(xs)
         fit = core & have
         for _ in range(3):
+            if fit.sum() < 2:                             # no straight stretch at all
+                return (rows[0], rows[0]), fit
             a, b, _ = _robust_line(rows[fit], xs[fit])
             on = have & (np.abs(xs - (a * rows + b)) < C.ON_LINE_PX)
             run = _longest_true_run(smooth_ok(on))
@@ -295,6 +297,9 @@ def _refine(blurred: np.ndarray, pair: dict) -> tuple[Silhouette, list[np.ndarra
 
     (topL, botL), fitL = straight_run(xL)
     (topR, botR), fitR = straight_run(xR)
+    if min(fitL.sum(), fitR.sum()) < 2:
+        nan_line = Line(math.nan, math.nan)
+        return Silhouette(nan_line, nan_line, (0, 0), (math.nan, math.nan)), []
     # The lid step and the base rounding bend both silhouettes at the same rows; a blemish breaks only one.
     aL, bL, _ = _robust_line(rows[fitL], xL[fitL])
     aR, bR, _ = _robust_line(rows[fitR], xR[fitR])
@@ -341,10 +346,10 @@ def _plumb_line(edges: list[np.ndarray], width: int, height: int) -> tuple[float
     warnings = []
     if abs(k) > bound - C.DISTORTION_K_BOUND_MARGIN:
         warnings.append(Warning(STAGE, "distortion estimate hit its bound; using k = 0 (no undistortion)", k))
-    elif not after < before:
+    elif not after < before and abs(k) >= C.DISTORTION_K_NEGLIGIBLE:
         warnings.append(Warning(STAGE, "distortion estimate does not straighten the silhouettes; "
                                        "using k = 0 (no undistortion)", k))
-    if warnings:
+    if warnings or not after < before:      # a negligible k with no drop is a straight lens: k = 0, silently
         k, after = 0.0, before
     bows = ([_bow(p) for p in edges], [_bow(p) for p in undistorted(k)])
     return k, PlumbLine((math.sqrt(before), math.sqrt(after)), bows), warnings
@@ -369,10 +374,14 @@ def _minimise_bounded(f, lo: float, hi: float, xtol: float) -> float:
 
 
 def _undistort(view: np.ndarray, k: float) -> np.ndarray:
-    """Resample a view into undistorted pixels: each output pixel reads its distorted preimage."""
+    """Resample a view into undistorted pixels: each output pixel reads its distorted preimage.
+
+    With k > 0 the frame's border pixels read from outside the view. They replicate the nearest edge
+    pixel instead of turning black, since a black border would be a perfect straight 'silhouette' pair.
+    """
     height, width = view.shape[:2]
     yy, xx = np.mgrid[0:height, 0:width].astype(np.float64)
     mx, my = distort_points(xx, yy, k, width, height)
     mx, my = np.nan_to_num(mx, nan=-1.0), np.nan_to_num(my, nan=-1.0)
     return cv2.remap(view, mx.astype(np.float32), my.astype(np.float32), cv2.INTER_LINEAR,
-                     borderMode=cv2.BORDER_CONSTANT, borderValue=0)
+                     borderMode=cv2.BORDER_REPLICATE)

@@ -43,6 +43,8 @@ ROBUST_FIT_MIN_TOL_PX = 1.0
 DISTORTION_K_BOUND = 0.5                # k searched in [-0.5, 0.5] (r normalised by the half-diagonal) ...
 DISTORTION_K_BOUND_MARGIN = 0.01        # ... and an estimate within this of a bound is unreliable: k = 0
 DISTORTION_K_XTOL = 1e-4                # minimiser's tolerance on k
+DISTORTION_K_NEGLIGIBLE = 0.01          # |k| below this with no residual drop is a straight lens, not a failure:
+                                        # it moves the image corner by 1% of the half-diagonal, a silhouette far less
 
 # ---------------------------------------------------------------- Solve geometry
 FALLBACK_F_FRAC = 1.2                   # f = 1.2 * max(W, H) when loop closure can't be solved

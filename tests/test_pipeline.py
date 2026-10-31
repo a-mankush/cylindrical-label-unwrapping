@@ -10,6 +10,7 @@ import numpy as np
 import pytest
 
 from bottle_unroll import PipelineError, run
+from tools import synthetic
 
 ROOT = Path(__file__).resolve().parents[1]
 SAMPLE = sorted((ROOT / "samples").glob("*.png"))
@@ -59,8 +60,9 @@ def test_plumb_line_undistortion_straightens_the_8_silhouettes(sample_result):
     assert not any(w["stage"] == "locate" for w in report["warnings"])
 
 
-def _barrel(view, k):
-    """Add barrel distortion: the output pixel p shows the input at c + (p - c) / (1 + k r^2), r over the half-diagonal."""
+def _distort(view, k):
+    """Apply a known division-model lens: the output pixel p shows the ideal image at
+    c + (p - c) / (1 + k r^2), r = |p - c| over the half-diagonal (k < 0 barrel, k > 0 pincushion)."""
     height, width = view.shape[:2]
     cx, cy = width / 2, height / 2
     y, x = np.mgrid[0:height, 0:width].astype(np.float32)
@@ -68,12 +70,42 @@ def _barrel(view, k):
     return cv2.remap(view, cx + (x - cx) * s, cy + (y - cy) * s, cv2.INTER_LINEAR)
 
 
-def test_distortion_beyond_the_search_bound_falls_back_to_k_0_with_a_warning(sample_views):
-    """The sample's own k = -0.17 plus another -0.5 of barrel needs a k outside [-0.5, 0.5]."""
-    report = run([_barrel(v, -0.5) for v in sample_views]).report()
+def _locate_warnings(report):
+    return [w for w in report["warnings"] if w["stage"] == "locate"]
+
+
+@pytest.fixture(scope="module")
+def synthetic_busy():
+    """The synthetic cylinder: a distortion-free pinhole render, on the busy background."""
+    return synthetic.render(taper_deg=0.0, background="busy", scale=0.5)[0]
+
+
+def test_distortion_free_synthetic_render_gives_k_about_0_without_warnings():
+    views, _ = synthetic.render(taper_deg=0.0, scale=0.5)
+    report = run(views).report()
+    assert report["distortion"]["k"] == pytest.approx(0.0, abs=0.01)    # -0.001 on the synthetic render
+    assert not _locate_warnings(report)
+
+
+def test_flat_residual_on_the_busy_synthetic_render_is_not_a_warning(synthetic_busy):
+    report = run(synthetic_busy).report()
+    assert report["distortion"]["k"] == pytest.approx(0.0, abs=0.01)
+    assert not _locate_warnings(report)
+
+
+def test_a_known_lens_on_the_synthetic_render_is_recovered(synthetic_busy):
+    report = run([_distort(v, -0.2) for v in synthetic_busy]).report()
+    assert report["distortion"]["k"] == pytest.approx(-0.2, abs=0.01)
+    assert report["distortion"]["edge_rms_px_after"] < report["distortion"]["edge_rms_px_before"]
+    assert not _locate_warnings(report)
+
+
+def test_distortion_beyond_the_search_bound_falls_back_to_k_0_with_a_warning(synthetic_busy):
+    """A pincushion of k = +0.55 needs a k outside the search interval [-0.5, 0.5]."""
+    report = run([_distort(v, 0.55) for v in synthetic_busy]).report()
     assert report["distortion"]["k"] == 0.0
     assert report["geometry"]["k"] == 0.0
-    assert any(w["stage"] == "locate" and "distortion" in w["message"] for w in report["warnings"])
+    assert any("distortion" in w["message"] and "bound" in w["message"] for w in _locate_warnings(report))
 
 
 def test_label_is_a_closed_loop_with_all_4_views_placed_in_order(sample_result):
