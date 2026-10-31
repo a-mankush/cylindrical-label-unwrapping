@@ -35,3 +35,30 @@ def test_silhouettes_match_the_prototype_within_1px(sample_result):
         left, right = view["silhouette"]["left"], view["silhouette"]["right"]
         assert left["a"] * 1024 + left["b"] == pytest.approx(x_left, abs=1.0)
         assert right["a"] * 1024 + right["b"] == pytest.approx(x_right, abs=1.0)
+
+
+def test_label_is_a_closed_loop_with_all_4_views_placed_in_order(sample_result):
+    report = sample_result.report()
+    geometry = report["geometry"]
+    assert geometry["topology"] == "closed loop"
+    placements = [v["placement_deg"] for v in report["views"]]
+    assert placements[0] == 0.0                     # cut at view 1's centre
+    steps = np.diff(placements + [360.0])
+    assert all(45 < step < 135 for step in steps), placements   # ~90 deg apart, order kept (A2, A3)
+    # the sample's views turn by about a quarter each; the loop sums to about one turn
+    loop = sum(pair["dtheta_deg"] for pair in geometry["pairs"])
+    assert loop == pytest.approx(360, abs=15)
+    assert [(p["from"], p["to"]) for p in geometry["pairs"]] == [(1, 2), (2, 3), (3, 4), (4, 1)]
+
+    label = sample_result.label
+    assert label.ndim == 3 and label.dtype == np.uint8
+    assert label.shape[1] > 3 * label.shape[0]      # 360 deg around, the body's height down
+    covered = label.reshape(-1, label.shape[1], 3).max(axis=(0, 2)) > 0
+    assert covered.all()                            # every angle comes from some view
+
+
+def test_fallback_focal_length_is_used_and_reported_as_a_warning(sample_result, sample_views):
+    report = sample_result.report()
+    height, width = sample_views[0].shape[:2]
+    assert report["geometry"]["f_px"] == pytest.approx(1.2 * max(width, height))
+    assert any(w["stage"] == "solve_geometry" and "focal" in w["message"] for w in report["warnings"])

@@ -42,6 +42,7 @@ ROBUST_FIT_MIN_TOL_PX = 1.0
 # ---------------------------------------------------------------- Solve geometry
 FALLBACK_F_FRAC = 1.2                   # f = 1.2 * max(W, H) when loop closure can't be solved
 USABLE_THETA = math.radians(60)         # usable band of each unrolled view, +-60 deg
+UNROLL_OVERSAMPLE = 1.0                 # label px per radian = this x the median silhouette half-width (px)
 RATIO_TEST = 0.75                       # Lowe's ratio for SIFT matches
 RANSAC_ITERATIONS = 4000
 RANSAC_SEED = 0                         # deterministic runs

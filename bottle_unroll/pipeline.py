@@ -2,38 +2,159 @@
 
     run(images, *, debug=False, baseline=False) -> Result
 
-Takes the 4 views in order, already decoded (BGR uint8). Does no file I/O, prints nothing:
+Takes the 4 views in order, already decoded (BGR uint8). Does no file I/O and prints nothing:
 warnings come back as data on the Result, and errors are raised as PipelineError.
+
+Data flow: images -> Locate -> Solve Geometry (uses Unroll + Camera Model) -> Unroll each view on
+the label grid -> Composite -> Score -> Result.
 """
 from dataclasses import dataclass, field
 import json
+import math
 
+import cv2
 import numpy as np
 
-from .errors import Warning
+from . import config as C
+from .composite import BASELINE, Composite, composite
+from .errors import PipelineError, Warning
+from .geometry import Geometry, solve_geometry
 from .locate import Located, locate
+from .score import Metrics, score
+from .unroll import unroll
+
+# The label's compositing method. Only the baseline adapter exists so far; a later commit switches
+# this to the chosen one and keeps the baseline for --baseline.
+LABEL_METHOD = BASELINE
 
 
 @dataclass
 class Result:
+    label: np.ndarray
     located: Located
+    geometry: Geometry
+    composite: Composite
+    metrics: Metrics
     warnings: list[Warning] = field(default_factory=list)
+    baseline_label: np.ndarray | None = None
+    baseline_metrics: Metrics | None = None
+    debug: dict[str, np.ndarray] = field(default_factory=dict)   # figure name -> BGR image
 
     def report(self) -> dict:
         """Every estimated quantity, metric and warning, as plain JSON-ready data."""
+        g = self.geometry
         views = []
         for i, sil in enumerate(self.located.silhouettes):
+            alpha, beta = g.height_maps[i]
             views.append(dict(
                 view=i + 1,
                 silhouette=dict(left=dict(a=sil.left.a, b=sil.left.b), right=dict(a=sil.right.a, b=sil.right.b),
-                                band=list(sil.band), residual_px=list(sil.residual_px)),
+                                band=list(sil.band), residual_px=list(sil.residual_px), half_width_px=sil.half_width),
+                distance_radii=g.poses[i].d,
+                placement_deg=math.degrees(g.placements[i]),
+                height_map=dict(alpha=alpha, beta=beta),
             ))
-        return dict(views=views, warnings=[dict(stage=w.stage, message=w.message, value=w.value) for w in self.warnings])
+        pairs = [dict(**{"from": p.a + 1, "to": p.b + 1}, dtheta_deg=math.degrees(p.dtheta), dh_radii=p.dh, s=p.s,
+                      inliers=p.inliers, matches=p.matches, residual_theta_px=p.residual_theta_px,
+                      residual_h_px=p.residual_h_px) for p in g.pairs]
+        report = dict(
+            views=views,
+            geometry=dict(
+                f_px=g.f, k=self.located.k, tilt_correction_deg=math.degrees(g.tilt_correction),
+                topology=g.topology, h_range_radii=list(g.h_range), px_per_radian=g.px_per_radian,
+                loop_sum_deg=sum(p["dtheta_deg"] for p in pairs), pairs=pairs,
+            ),
+            label=dict(method=self.composite.method, width_px=int(self.label.shape[1]),
+                       height_px=int(self.label.shape[0])),
+            metrics=dict(seams=self.metrics.seams),
+            warnings=[dict(stage=w.stage, message=w.message, value=w.value) for w in self.warnings],
+        )
+        if self.baseline_metrics is not None:
+            report["baseline_metrics"] = dict(seams=self.baseline_metrics.seams)
+        return report
 
     def to_json(self) -> str:
-        return json.dumps(self.report(), indent=2, default=float)
+        return json.dumps(self.report(), indent=2, default=_json_default)
+
+    def to_text(self) -> str:
+        r = self.report()
+        g = r["geometry"]
+        lines = [
+            "Bottle unroll report",
+            "",
+            f"Topology: {g['topology']}   label {r['label']['width_px']} x {r['label']['height_px']} px "
+            f"({r['label']['method']} composite)",
+            f"Focal length f = {g['f_px']:.1f} px   distortion k = {g['k']:+.4f}   "
+            f"tilt correction = {g['tilt_correction_deg']:+.2f} deg",
+            f"Label h range = [{g['h_range_radii'][0]:+.4f}, {g['h_range_radii'][1]:+.4f}] radii   "
+            f"sampling = {g['px_per_radian']:.1f} px per radian",
+            "",
+            "Views:",
+        ]
+        for v in r["views"]:
+            s = v["silhouette"]
+            lines.append(f"  view {v['view']}: silhouettes x = {s['left']['a']:+.4f}*y + {s['left']['b']:.1f} | "
+                         f"x = {s['right']['a']:+.4f}*y + {s['right']['b']:.1f}   band rows {s['band'][0]}-{s['band'][1]}   "
+                         f"residual {s['residual_px'][0]:.2f}/{s['residual_px'][1]:.2f} px   "
+                         f"d = {v['distance_radii']:.2f} r   placed at {v['placement_deg']:.2f} deg")
+        lines += ["", "Pairs (theta_b = theta_a - dtheta, h_b = s*h_a + dh):"]
+        for p in g["pairs"]:
+            lines.append(f"  {p['from']}->{p['to']}: dtheta {p['dtheta_deg']:.2f} deg   dh {p['dh_radii']:+.4f} r   "
+                         f"s {p['s']:.4f}   inliers {p['inliers']}/{p['matches']}   residual theta/h "
+                         f"{p['residual_theta_px']:.2f}/{p['residual_h_px']:.2f} px")
+        lines.append(f"  loop sum of dtheta = {g['loop_sum_deg']:.2f} deg")
+        lines += ["", "Metrics:"]
+        for m in r["metrics"]["seams"]:
+            lines.append("  seam " + m["seam"] + ": " + "   ".join(f"{k} {v:.4f}" for k, v in m.items() if k != "seam"))
+        if "baseline_metrics" in r:
+            lines += ["", "Baseline metrics:"]
+            for m in r["baseline_metrics"]["seams"]:
+                lines.append("  seam " + m["seam"] + ": " + "   ".join(f"{k} {v:.4f}" for k, v in m.items() if k != "seam"))
+        lines += ["", f"Warnings ({len(self.warnings)}):"] + [f"  {w}" for w in self.warnings]
+        return "\n".join(lines) + "\n"
 
 
 def run(images: list[np.ndarray], *, debug: bool = False, baseline: bool = False) -> Result:
+    if len(images) != 4:
+        raise PipelineError("input", None, len(images), "exactly 4 views are required (A1)")
     located = locate(images)
-    return Result(located=located, warnings=list(located.warnings))
+    geometry = solve_geometry(located)
+    layers = [unroll(view, pose, *geometry.view_coords(k))
+              for k, (view, pose) in enumerate(zip(located.views, geometry.poses))]
+    comp = composite(layers, geometry, LABEL_METHOD)
+    metrics = score(comp, layers, geometry)
+    result = Result(label=comp.label, located=located, geometry=geometry, composite=comp, metrics=metrics,
+                    warnings=located.warnings + geometry.warnings + comp.warnings)
+    if baseline:
+        base = comp if LABEL_METHOD == BASELINE else composite(layers, geometry, BASELINE)
+        result.baseline_label = base.label
+        result.baseline_metrics = score(base, layers, geometry)
+    if debug:
+        result.debug = _debug_figures(located, geometry)
+    return result
+
+
+def _debug_figures(located: Located, geometry: Geometry) -> dict[str, np.ndarray]:
+    figures = {}
+    for i, (view, sil) in enumerate(zip(located.views, located.silhouettes)):
+        o = view.copy()
+        thick = max(2, view.shape[1] // 800)
+        y0, y1 = sil.band
+        for line in (sil.left, sil.right):
+            cv2.line(o, (round(line.x(y0)), y0), (round(line.x(y1)), y1), (0, 255, 255), thick)
+        for y in (y0, y1):
+            cv2.line(o, (round(sil.left.x(y)) - 30, y), (round(sil.right.x(y)) + 30, y), (0, 255, 255), thick)
+        figures[f"silhouettes_view{i + 1}"] = o
+    step = 1.0 / geometry.px_per_radian
+    theta = np.arange(-C.USABLE_THETA, C.USABLE_THETA, step)
+    _, h = geometry.label_grid()
+    for i, (view, pose) in enumerate(zip(located.views, geometry.poses)):
+        alpha, beta = geometry.height_maps[i]
+        figures[f"unrolled_view{i + 1}"] = unroll(view, pose, theta[None, :], ((h - beta) / alpha)[:, None])
+    return figures
+
+
+def _json_default(x):
+    if isinstance(x, (np.floating, np.integer)):
+        return x.item()
+    return str(x)
