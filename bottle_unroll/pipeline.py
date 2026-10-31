@@ -15,14 +15,17 @@ import math
 import cv2
 import numpy as np
 
-from . import config as C
+from . import config
 from .camera import project
-from .composite import BASELINE, CHOSEN, Composite, composite
+from .composite import Composite, Method, composite
 from .errors import PipelineError, Warning
 from .geometry import Geometry, solve_geometry
 from .locate import Located, locate
 from .score import Metrics, score
 from .unroll import unroll
+
+
+BASELINE_METRICS = ("step_ratio", "hfi_ssim")      # what the baseline variant is scored on
 
 
 @dataclass
@@ -39,120 +42,126 @@ class Result:
 
     def report(self) -> dict:
         """Every estimated quantity, metric and warning, as plain JSON-ready data."""
-        g = self.geometry
+        geometry = self.geometry
         plumb = self.located.plumb_line
         views = []
         for i, sil in enumerate(self.located.silhouettes):
-            alpha, beta = g.height_maps[i]
+            pose = geometry.poses[i]
+            alpha, beta = geometry.height_maps[i]
             views.append(dict(
                 view=i + 1,
                 silhouette=dict(left=dict(a=sil.left.a, b=sil.left.b), right=dict(a=sil.right.a, b=sil.right.b),
                                 band=list(sil.band), residual_px=list(sil.residual_px), bow_px=list(sil.bow_px),
                                 half_width_px=sil.half_width),
-                distance_radii=g.poses[i].d,
-                tilt_deg=math.degrees(math.asin(-g.poses[i].a[2])),   # the axis' tilt; look-down is negative
-                placement_deg=math.degrees(g.placements[i]),
+                distance_radii=pose.d,
+                tilt_deg=math.degrees(pose.tilt),
+                placement_deg=math.degrees(geometry.placements[i]),
                 height_map=dict(alpha=alpha, beta=beta),
-                print_line_bow_px=g.line_bow_px[i],
-                label_rows_on_axis=[float(project(g.poses[i], 0.0, (h - beta) / alpha)[1]) for h in g.h_range],
+                print_line_bow_px=geometry.line_bow_px[i],
+                label_rows_on_axis=geometry.label_rows_on_axis(i),
             ))
         pairs = [dict(**{"from": p.a + 1, "to": p.b + 1}, dtheta_deg=math.degrees(p.dtheta), dh_radii=p.dh, s=p.s,
                       inliers=p.inliers, matches=p.matches, residual_theta_px=p.residual_theta_px,
-                      residual_h_px=p.residual_h_px) for p in g.pairs]
+                      residual_h_px=p.residual_h_px) for p in geometry.pairs]
         report = dict(
             views=views,
             distortion=dict(k=self.located.k,
-                            edge_rms_px_before=plumb.rms_px[0], edge_rms_px_after=plumb.rms_px[1],
-                            edge_bow_px_before=plumb.bow_px[0], edge_bow_px_after=plumb.bow_px[1]),
+                            silhouette_rms_px_before=plumb.rms_px[0], silhouette_rms_px_after=plumb.rms_px[1],
+                            silhouette_bow_px_before=plumb.bow_px[0], silhouette_bow_px_after=plumb.bow_px[1]),
             geometry=dict(
-                f_px=g.f, k=self.located.k, tilt_correction_deg=math.degrees(g.tilt_correction),
-                direction=g.direction, topology=g.topology, h_range_radii=list(g.h_range),
-                h_range_source=g.h_range_source,
-                px_per_radian=g.px_per_radian,
+                f_px=geometry.f, k=self.located.k, tilt_correction_deg=math.degrees(geometry.tilt_correction),
+                direction=geometry.direction, topology=geometry.topology, h_range_radii=list(geometry.h_range),
+                h_range_source=geometry.h_range_source,
+                px_per_radian=geometry.px_per_radian,
                 loop_sum_deg=sum(p["dtheta_deg"] for p in pairs), pairs=pairs,
             ),
             label=dict(method=self.composite.method, width_px=int(self.label.shape[1]),
                        height_px=int(self.label.shape[0])),
             photometric=self._photometric(),
-            metrics=dict(seams=self.metrics.seams),
+            metrics=dict(seams=[m.as_dict() for m in self.metrics.seams]),
             warnings=[dict(stage=w.stage, message=w.message, value=w.value) for w in self.warnings],
         )
         if self.baseline_metrics is not None:
-            report["baseline_metrics"] = dict(seams=self.baseline_metrics.seams)
+            report["baseline_metrics"] = dict(seams=[m.as_dict(*BASELINE_METRICS)
+                                                     for m in self.baseline_metrics.seams])
         return report
 
     def _photometric(self) -> dict:
-        c = self.composite
+        comp = self.composite
 
         def bgr(v):
             return None if v is None else dict(b=float(v[0]), g=float(v[1]), r=float(v[2]))
         return dict(
-            gains=[dict(view=i + 1, **bgr(g)) for i, g in enumerate(c.gains)],
-            loop_product=bgr(c.loop_product),
-            corridor_delta_e00=c.delta_e,
-            wb_gains=bgr(c.wb_gains),
+            gains=[dict(view=i + 1, **bgr(gain)) for i, gain in enumerate(comp.gains)],
+            loop_product=bgr(comp.loop_product),
+            corridor_delta_e00=comp.delta_e,
+            wb_gains=bgr(comp.wb_gains),
         )
 
     def to_json(self) -> str:
         return json.dumps(self.report(), indent=2, default=_json_default)
 
     def to_text(self) -> str:
-        r = self.report()
-        g = r["geometry"]
+        report = self.report()
+        geometry, distortion = report["geometry"], report["distortion"]
         lines = [
             "Bottle unroll report",
             "",
-            f"Topology: {g['topology']}   direction: {g['direction']}   "
-            f"label {r['label']['width_px']} x {r['label']['height_px']} px "
-            f"({r['label']['method']} composite)",
-            f"Focal length f = {g['f_px']:.1f} px   distortion k = {g['k']:+.4f}   "
-            f"tilt correction = {g['tilt_correction_deg']:+.2f} deg",
-            f"Distortion (division model, plumb-line): k = {r['distortion']['k']:+.4f}   silhouette edge RMS "
-            f"{r['distortion']['edge_rms_px_before']:.2f} -> {r['distortion']['edge_rms_px_after']:.2f} px   "
-            f"max bow {max(map(abs, r['distortion']['edge_bow_px_before'])):.2f} -> "
-            f"{max(map(abs, r['distortion']['edge_bow_px_after'])):.2f} px",
-            f"Label h range = [{g['h_range_radii'][0]:+.4f}, {g['h_range_radii'][1]:+.4f}] radii "
-            f"(from {g['h_range_source']})   sampling = {g['px_per_radian']:.1f} px per radian",
-            f"Placement (cut at view 1's centre): " + "   ".join(
-                f"view {v['view']} at {v['placement_deg']:.2f} deg" for v in r["views"]),
+            f"Topology: {geometry['topology']}   direction: {geometry['direction']}   "
+            f"label {report['label']['width_px']} x {report['label']['height_px']} px "
+            f"({report['label']['method']} composite)",
+            f"Focal length f = {geometry['f_px']:.1f} px   distortion k = {geometry['k']:+.4f}   "
+            f"tilt correction = {geometry['tilt_correction_deg']:+.2f} deg",
+            f"Distortion (division model, plumb-line): k = {distortion['k']:+.4f}   silhouette RMS "
+            f"{distortion['silhouette_rms_px_before']:.2f} -> {distortion['silhouette_rms_px_after']:.2f} px   "
+            f"max bow {max(map(abs, distortion['silhouette_bow_px_before'])):.2f} -> "
+            f"{max(map(abs, distortion['silhouette_bow_px_after'])):.2f} px",
+            f"Label h range = [{geometry['h_range_radii'][0]:+.4f}, {geometry['h_range_radii'][1]:+.4f}] radii "
+            f"(from {geometry['h_range_source']})   sampling = {geometry['px_per_radian']:.1f} px per radian",
+            "Placement (cut at view 1's centre): " + "   ".join(
+                f"view {v['view']} at {v['placement_deg']:.2f} deg" for v in report["views"]),
             "",
             "Views:",
         ]
-        for v in r["views"]:
-            s = v["silhouette"]
-            lines.append(f"  view {v['view']}: silhouettes x = {s['left']['a']:+.4f}*y + {s['left']['b']:.1f} | "
-                         f"x = {s['right']['a']:+.4f}*y + {s['right']['b']:.1f}   band rows {s['band'][0]}-{s['band'][1]}   "
-                         f"residual {s['residual_px'][0]:.2f}/{s['residual_px'][1]:.2f} px   "
-                         f"bow {s['bow_px'][0]:+.2f}/{s['bow_px'][1]:+.2f} px   "
+        for v in report["views"]:
+            sil = v["silhouette"]
+            lines.append(f"  view {v['view']}: silhouettes x = {sil['left']['a']:+.4f}*y + {sil['left']['b']:.1f} | "
+                         f"x = {sil['right']['a']:+.4f}*y + {sil['right']['b']:.1f}   "
+                         f"band rows {sil['band'][0]}-{sil['band'][1]}   "
+                         f"residual {sil['residual_px'][0]:.2f}/{sil['residual_px'][1]:.2f} px   "
+                         f"bow {sil['bow_px'][0]:+.2f}/{sil['bow_px'][1]:+.2f} px   "
                          f"d = {v['distance_radii']:.2f} r   tilt {v['tilt_deg']:+.2f} deg   "
                          f"print-line bow {v['print_line_bow_px']:+.2f} px   "
                          f"placed at {v['placement_deg']:.2f} deg   label rows on the axis "
                          f"{v['label_rows_on_axis'][0]:.0f}-{v['label_rows_on_axis'][1]:.0f}")
         lines += ["", "Pairs (theta_b = theta_a - dtheta, h_b = s*h_a + dh):"]
-        for p in g["pairs"]:
+        for p in geometry["pairs"]:
             lines.append(f"  {p['from']}->{p['to']}: dtheta {p['dtheta_deg']:.2f} deg   dh {p['dh_radii']:+.4f} r   "
                          f"s {p['s']:.4f}   inliers {p['inliers']}/{p['matches']}   residual theta/h "
                          f"{p['residual_theta_px']:.2f}/{p['residual_h_px']:.2f} px")
-        lines.append(f"  loop sum of dtheta = {g['loop_sum_deg']:.2f} deg")
-        ph = r["photometric"]
+        lines.append(f"  loop sum of dtheta = {geometry['loop_sum_deg']:.2f} deg")
+        photometric = report["photometric"]
         lines += ["", "Photometric (linear light, B/G/R):"]
-        lines += [f"  gains view {g['view']}: {g['b']:.4f} / {g['g']:.4f} / {g['r']:.4f}" for g in ph["gains"]]
-        loop = ph["loop_product"]
+        lines += [f"  gains view {gain['view']}: {gain['b']:.4f} / {gain['g']:.4f} / {gain['r']:.4f}"
+                  for gain in photometric["gains"]]
+        loop = photometric["loop_product"]
         lines.append("  gain loop product (corridor ratios around the loop): " + (
             "n/a (open strip)" if loop is None else f"{loop['b']:.4f} / {loop['g']:.4f} / {loop['r']:.4f}"))
         lines += [f"  corridor dE00 {d['seam']}: {d['before']:.2f} before gains -> {d['after']:.2f} after"
-                  for d in ph["corridor_delta_e00"]]
-        wb = ph["wb_gains"]
-        lines.append(f"  white balance gains (Shades-of-Gray p = 6): {wb['b']:.4f} / {wb['g']:.4f} / {wb['r']:.4f}")
-        lines += ["", "Metrics:"]
-        for m in r["metrics"]["seams"]:
-            lines.append("  seam " + m["seam"] + ": " + "   ".join(f"{k} {v:.4f}" for k, v in m.items() if k != "seam"))
-        if "baseline_metrics" in r:
-            lines += ["", "Baseline metrics (feather):"]
-            for m in r["baseline_metrics"]["seams"]:
-                lines.append("  seam " + m["seam"] + ": " + "   ".join(f"{k} {v:.4f}" for k, v in m.items() if k != "seam"))
+                  for d in photometric["corridor_delta_e00"]]
+        wb = photometric["wb_gains"]
+        lines.append(f"  white balance gains (Shades-of-Gray p = {config.SHADES_OF_GRAY_P}): "
+                     f"{wb['b']:.4f} / {wb['g']:.4f} / {wb['r']:.4f}")
+        lines += ["", "Metrics:"] + _metric_lines(report["metrics"]["seams"])
+        if "baseline_metrics" in report:
+            lines += ["", "Baseline metrics (feather):"] + _metric_lines(report["baseline_metrics"]["seams"])
         lines += ["", f"Warnings ({len(self.warnings)}):"] + [f"  {w}" for w in self.warnings]
         return "\n".join(lines) + "\n"
+
+
+def _metric_lines(seams: list[dict]) -> list[str]:
+    return ["  seam " + m["seam"] + ": " + "   ".join(f"{name} {value:.4f}" for name, value in m.items()
+                                                     if name != "seam") for m in seams]
 
 
 def run(images: list[np.ndarray], *, debug: bool = False, baseline: bool = False) -> Result:
@@ -165,15 +174,14 @@ def run(images: list[np.ndarray], *, debug: bool = False, baseline: bool = False
         raise err.after(located.warnings) from None
     layers = [unroll(view, pose, *geometry.view_coords(k))
               for k, (view, pose) in enumerate(zip(located.views, geometry.poses))]
-    comp = composite(layers, geometry, CHOSEN)
+    comp = composite(layers, geometry, Method.CHOSEN)
     metrics = score(comp, layers, geometry)
     result = Result(label=comp.label, located=located, geometry=geometry, composite=comp, metrics=metrics,
                     warnings=located.warnings + geometry.warnings + comp.warnings)
     if baseline:
-        base = composite(layers, geometry, BASELINE)
+        base = composite(layers, geometry, Method.BASELINE)
         result.baseline_label = base.label
-        result.baseline_metrics = Metrics(seams=[dict(seam=m["seam"], step_ratio=m["step_ratio"], hfi_ssim=m["hfi_ssim"])
-                                                 for m in score(base, layers, geometry).seams])
+        result.baseline_metrics = score(base, layers, geometry)
     if debug:
         result.debug = _debug_figures(located, geometry) | _composite_figures(comp)
     return result
@@ -193,7 +201,7 @@ def _debug_figures(located: Located, geometry: Geometry) -> dict[str, np.ndarray
         figures[f"silhouettes_view{i + 1}"] = o
         figures[f"label_rows_view{i + 1}"] = _label_rows_figure(view, geometry, i)
     step = 1.0 / geometry.px_per_radian
-    theta = np.arange(-C.USABLE_THETA, C.USABLE_THETA, step)
+    theta = np.arange(-config.USABLE_THETA, config.USABLE_THETA, step)
     _, h = geometry.label_grid()
     for i, (view, pose) in enumerate(zip(located.views, geometry.poses)):
         alpha, beta = geometry.height_maps[i]

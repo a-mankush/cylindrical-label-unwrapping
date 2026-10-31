@@ -23,6 +23,7 @@ image centre c, with r normalised by the half-diagonal R = |c|:
 The pinhole model above holds in undistorted pixels.
 """
 from dataclasses import dataclass
+import math
 
 import numpy as np
 
@@ -43,6 +44,11 @@ class CylinderPose:
     def visible_half_angle(self) -> float:
         """theta of the silhouette (the grazing ray): cos(theta) = r/d."""
         return float(np.arccos(1.0 / self.d))
+
+    @property
+    def tilt(self) -> float:
+        """The axis' tilt towards the camera, arcsin(-a_z) in radians: a camera looking down reads negative."""
+        return math.asin(-float(self.a[2]))
 
 
 def pose_from_silhouette(left, right, mid_row: float, f: float, width: int, height: int,

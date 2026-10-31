@@ -48,7 +48,7 @@ def test_angle_steps_of_mixed_sign_are_an_error(straight):
 
 def test_fewer_than_15_inliers_on_a_non_wrap_pair_is_an_error(straight):
     views, _ = straight
-    mirrored = cv2.flip(views[1], 1)                      # same bottle outline, unmatchable print
+    mirrored = cv2.flip(views[1], 1)                      # same silhouettes, unmatchable print
     with pytest.raises(PipelineError) as err:
         run([views[0], mirrored, views[2], views[3]])
     assert err.value.stage == "solve_geometry"

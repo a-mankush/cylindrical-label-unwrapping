@@ -38,6 +38,24 @@ def test_p7_straight_compares_the_report_with_ground_truth():
     assert "| p7 straight | f (px) |" in table and ("FAIL" in table or "pass" in table)
 
 
+def test_the_regression_reference_is_the_prototypes():
+    # prototypes: f about 2600, tilt correction about -1.5 deg, k about -0.173, inliers 70-446 per pair,
+    # s within 0.25 % of 1, h residual 0.5-1.0 px, theta residual 2.2-2.7 px; target: bows under 0.7 px
+    ref = validate.REFERENCE
+    assert (ref["f_px"], ref["tilt_correction_deg"], ref["k"]) == (2600.0, -1.5, -0.173)
+    assert (ref["min_inliers"], ref["s_tol"]) == (70, 0.0025)
+    assert (ref["max_residual_h_px"], ref["max_residual_theta_px"], ref["max_silhouette_bow_px"]) == (1.0, 2.7, 0.7)
+    assert (validate.REGRESSION_TOL_DEG, validate.REGRESSION_TOL_PX) == (1.0, 1.0)
+
+
+def test_a_one_sided_check_passes_on_its_side_of_the_bound_only():
+    at_least = validate.Check("c", "inliers", 70, 73, None, limit="at least")
+    at_most = validate.Check("c", "h residual", 1.0, 1.2, None, limit="at most")
+    below = validate.Check("c", "bow", 0.7, 0.7, None, limit="below")
+    assert (at_least.passed, at_most.passed, below.passed) == (True, False, False)
+    assert "at least 70" in validate.markdown_table([at_least])
+
+
 def test_p1_to_p6_tolerances_are_frozen_as_first_written():
     # (f fraction, each dTheta deg, tilt deg, label NCC floor). Never loosened.
     assert validate.TOL_EXACT == validate.Tolerance(0.005, 0.1, 0.1, 0.99)       # P1-P4

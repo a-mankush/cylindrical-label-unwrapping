@@ -10,7 +10,8 @@ against a truth under a tolerance. The tolerances below are frozen as first writ
 and are never loosened. Failures are reported, not hidden, and the exit code is 1 when any check fails.
 
 The cases:
-  regression  the sample against the prototypes' reference numbers, within a pixel or a degree
+  regression  the sample against the prototypes' reference numbers, within a pixel or
+              a degree; a residual or an inlier count better than the reference's range is no miss
   P1-P6       perturbations of the sample. The truth is the unperturbed run, transformed the same
               way: geometry with the transform undone, the label after undoing the theta-roll (and the
               resize), and no warnings beyond the unperturbed run's.
@@ -83,8 +84,9 @@ class Check:
     quantity: str
     truth: float
     measured: float
-    tolerance: float | None          # absolute; None = reported only, no verdict
+    tolerance: float | None          # absolute; None = a one-sided limit, or reported only, no verdict
     note: str = ""
+    limit: str = ""                  # "at least", "at most" or "below": truth is a bound, not a target
 
     @property
     def error(self) -> float:
@@ -92,9 +94,21 @@ class Check:
 
     @property
     def passed(self) -> bool | None:
+        if not np.isfinite(self.measured):
+            return False if self.limit or self.tolerance is not None else None
+        if self.limit:
+            return bool({"at least": self.measured >= self.truth, "at most": self.measured <= self.truth,
+                         "below": self.measured < self.truth}[self.limit])
         if self.tolerance is None:
             return None
-        return bool(np.isfinite(self.measured) and abs(self.error) <= self.tolerance)
+        return bool(abs(self.error) <= self.tolerance)
+
+    @property
+    def criterion(self) -> str:
+        """The tolerance as the tables print it."""
+        if self.limit:
+            return f"{self.limit} {self.truth:.4g}"
+        return "-" if self.tolerance is None else f"±{self.tolerance:.4g}"
 
 
 @dataclass(frozen=True)
@@ -307,46 +321,67 @@ def _sample_case(name: str, order=tuple(range(4)), tol=TOL_EXACT, transform=None
     return perturbation_case(name, lambda: list(sample_views()), order, tol, transform, f_scale)
 
 
-def _each(fn):
-    return lambda views: ([fn(v) for v in views], None)
+def _per_view(transform_view):
+    """A perturbation applying transform_view to every view alike (no gains to report)."""
+    return lambda views: ([transform_view(v) for v in views], None)
 
 
 # ---------------------------------------------------------------- regression: the sample against the prototypes
-# The prototypes' numbers on the undistorted sample (the geometry run on the plumb-line undistorted views; the
-# silhouette residuals from the prototype find_bottle). Kept here because the prototypes stay in the uncommitted scratch area.
-PROTOTYPE = dict(
-    f_px=2550.0, tilt_correction_deg=-1.50, k=-0.173,
+# The prototypes' reference numbers on the undistorted sample, plus the prototypes' per-pair and per-view values. Kept here because the prototypes stay in the
+# uncommitted scratch area. Where the reference is a range of residuals or counts, a better value is no miss.
+REFERENCE = dict(
+    f_px=2600.0, tilt_correction_deg=-1.5, k=-0.173,
+    min_inliers=70,                                   # inliers 70-446 per pair: more is no regression
+    s_tol=0.0025,                                     # s within 0.25 % of 1
+    max_residual_h_px=1.0,                            # h residual 0.5-1.0 px
+    max_residual_theta_px=2.7,                        # theta residual 2.2-2.7 px RMS
+    max_silhouette_bow_px=0.7,                        # every silhouette bows less than 0.7 px after undistortion
     dtheta_deg=(84.76, 97.36, 80.30, 96.34),
     tilt_deg=(-2.07, -3.48, -2.26, -3.06),
     silhouette_residual_px=((0.44, 0.31), (0.25, 0.20), (0.28, 0.34), (0.30, 0.35)),
 )
+REGRESSION_K_TOL = 0.005             # target: k about -0.173 "within a small tolerance"
 
 
 def regression_case() -> Case:
-    return Case("regression vs prototypes", lambda: (list(sample_views()), PROTOTYPE), _compare_regression)
+    return Case("regression vs prototypes", lambda: (list(sample_views()), REFERENCE), _compare_regression)
 
 
-def _compare_regression(name: str, result: Result, proto: dict) -> list[Check]:
+def _compare_regression(name: str, result: Result, ref: dict) -> list[Check]:
     report = result.report()
-    g = report["geometry"]
+    geometry, distortion = report["geometry"], report["distortion"]
     half_w = sample_views()[0].shape[1] / 2
 
     def hfov(f):                                   # f as an angle: the horizontal half field of view
         return math.degrees(math.atan(half_w / f))
-    checks = [Check(name, "horizontal half FOV from f (deg)", hfov(proto["f_px"]), hfov(g["f_px"]),
-                    REGRESSION_TOL_DEG, f"prototype f {proto['f_px']:g} px, rewrite {g['f_px']:.0f} px"),
-              Check(name, "tilt correction (deg)", proto["tilt_correction_deg"], g["tilt_correction_deg"],
+    checks = [Check(name, "horizontal half FOV from f (deg)", hfov(ref["f_px"]), hfov(geometry["f_px"]),
+                    REGRESSION_TOL_DEG, f"reference f {ref['f_px']:g} px, rewrite {geometry['f_px']:.0f} px"),
+              Check(name, "f (px)", ref["f_px"], geometry["f_px"], None, "reported only: the reference is approximate"),
+              Check(name, "tilt correction (deg)", ref["tilt_correction_deg"], geometry["tilt_correction_deg"],
                     REGRESSION_TOL_DEG),
-              Check(name, "distortion k", proto["k"], g["k"], None, "reported only")]
-    for k, (pair, truth) in enumerate(zip(g["pairs"], proto["dtheta_deg"])):
-        checks.append(Check(name, f"dtheta {pair['from']}->{pair['to']} (deg)", truth, pair["dtheta_deg"],
-                            REGRESSION_TOL_DEG))
-    for view, tilt, (left, right) in zip(report["views"], proto["tilt_deg"], proto["silhouette_residual_px"]):
+              Check(name, "distortion k", ref["k"], distortion["k"], REGRESSION_K_TOL)]
+    for pair, truth in zip(geometry["pairs"], ref["dtheta_deg"]):
+        seam = f"{pair['from']}->{pair['to']}"
+        checks += [Check(name, f"dtheta {seam} (deg)", truth, pair["dtheta_deg"], REGRESSION_TOL_DEG),
+                   Check(name, f"inliers {seam}", ref["min_inliers"], pair["inliers"], None,
+                         limit="at least", note="reference 70-446 per pair"),
+                   Check(name, f"s {seam}", 1.0, pair["s"], ref["s_tol"], "within 0.25 % of 1"),
+                   Check(name, f"h residual {seam} (px)", ref["max_residual_h_px"], pair["residual_h_px"], None,
+                         limit="at most", note="reference 0.5-1.0 px"),
+                   Check(name, f"theta residual {seam} (px)", ref["max_residual_theta_px"], pair["residual_theta_px"],
+                         None, limit="at most", note="reference 2.2-2.7 px")]
+    checks.append(Check(name, "max silhouette bow, plumb-line rows (px)", ref["max_silhouette_bow_px"],
+                        max(map(abs, distortion["silhouette_bow_px_after"])), None, limit="below",
+                        note="target"))
+    for view, tilt, (left, right) in zip(report["views"], ref["tilt_deg"], ref["silhouette_residual_px"]):
+        sil = view["silhouette"]
         checks.append(Check(name, f"tilt view {view['view']} (deg)", tilt, view["tilt_deg"], REGRESSION_TOL_DEG))
-        for side, truth, measured in (("left", left, view["silhouette"]["residual_px"][0]),
-                                      ("right", right, view["silhouette"]["residual_px"][1])):
+        for side, truth, measured in (("left", left, sil["residual_px"][0]), ("right", right, sil["residual_px"][1])):
             checks.append(Check(name, f"silhouette residual view {view['view']} {side} (px)", truth, measured,
                                 REGRESSION_TOL_PX))
+        checks.append(Check(name, f"max silhouette bow view {view['view']}, re-found band (px)",
+                            ref["max_silhouette_bow_px"], max(map(abs, sil["bow_px"])), None, limit="below",
+                            note="target"))
     return checks
 
 
@@ -385,13 +420,13 @@ CASES: dict[str, Callable[[float], Case]] = {
     "p2-reversed": lambda scale: _sample_case("p2 order reversed (4,3,2,1)", P2_ORDER),
     "p3-gains": lambda scale: _sample_case("p3 per-view gains + cast", transform=per_view_gains),
     **{f"p4-hue{d}": (lambda scale, d=d: _sample_case(f"p4 hue rotated +{d} deg",
-                                                      transform=_each(lambda v: hue_rotate(v, d))))
+                                                      transform=_per_view(lambda v: hue_rotate(v, d))))
        for d in P4_HUE_DEG},
     **{f"p5-x{x:g}": (lambda scale, x=x: _sample_case(f"p5 resized x{x:g}", tol=TOL_RESIZE, f_scale=x,
-                                                      transform=_each(lambda v: resize(v, x))))
+                                                      transform=_per_view(lambda v: resize(v, x))))
        for x in P5_FACTORS},
     "p6-crop": lambda scale: _sample_case("p6 off-centre crop 15% of W", tol=TOL_CROP,
-                                          transform=_each(off_centre_crop)),
+                                          transform=_per_view(off_centre_crop)),
     "p7-straight": lambda scale: p7_case(0.0, scale),
     "p7-tapered": lambda scale: p7_case(P7_TAPER_DEG, scale),
 }
@@ -404,7 +439,7 @@ def summary_table(checks: list[Check]) -> str:
     for case in dict.fromkeys(c.case for c in checks):
         rows = [c for c in checks if c.case == case and c.passed is not None]
         failed = [c for c in rows if not c.passed]
-        detail = "; ".join(f"{c.quantity}: {c.measured:.4g} vs {c.truth:.4g} (±{c.tolerance:.3g})" for c in failed)
+        detail = "; ".join(f"{c.quantity}: {c.measured:.4g} vs {c.truth:.4g} ({c.criterion})" for c in failed)
         lines.append(f"| {case} | {len(rows) - len(failed)}/{len(rows)} | {'**FAIL**' if failed else 'pass'} | "
                      f"{detail or '-'} |")
     return "\n".join(lines) + "\n"
@@ -414,9 +449,8 @@ def markdown_table(checks: list[Check]) -> str:
     lines = ["| Case | Quantity | Truth | Measured | Error | Tolerance | Result |",
              "|---|---|---|---|---|---|---|"]
     for c in checks:
-        tol = "-" if c.tolerance is None else f"±{c.tolerance:.4g}" + (f" ({c.note})" if c.note else "")
-        verdict = {True: "pass", False: "**FAIL**", None: "info" + (f": {c.note}" if c.note and c.tolerance is None
-                                                                     else "")}[c.passed]
+        tol = c.criterion + (f" ({c.note})" if c.note and c.passed is not None else "")
+        verdict = {True: "pass", False: "**FAIL**", None: "info" + (f": {c.note}" if c.note else "")}[c.passed]
         lines.append(f"| {c.case} | {c.quantity} | {c.truth:.4g} | {c.measured:.4g} | {c.error:+.3g} | {tol} | {verdict} |")
     return "\n".join(lines) + "\n"
 

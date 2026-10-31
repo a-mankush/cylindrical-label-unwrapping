@@ -36,7 +36,7 @@ def test_true_pose_unroll_returns_the_texture_to_prototype_precision():
     vt = truth.views[0]
     step = 1.0 / truth.texture_px_per_unit
     theta = np.arange(-math.radians(60), math.radians(60), step)       # local theta, the usable band
-    h = np.arange(0, truth.label_h, step)                               # label height
+    h = np.arange(0, truth.print_h, step)                               # print height
     unrolled = unroll(view, vt.pose, theta[None, :], (h - vt.h_offset)[:, None])
 
     tex = np.concatenate([truth.texture, truth.texture[:, :2]], axis=1)

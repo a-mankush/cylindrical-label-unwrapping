@@ -7,15 +7,18 @@ radius, never pixels, so nothing depends on resolution (A7, A8).
 import math
 
 # ---------------------------------------------------------------- Locate: line-pair detector
-EDGE_BLUR_SIGMA_FRAC_W = 1.5 / 2448     # Gaussian blur before gradients, as a fraction of W
+EDGE_BLUR_SIGMA_FRAC_W = 0.000613       # Gaussian blur before gradients, sigma 0.06% of W: pixel noise only, far
+                                        # narrower than the silhouettes' own optical blur
 EDGE_SCAN_SCALE = 0.5                   # candidate search runs at half resolution
 EDGE_PERCENTILE = 97.0                  # vertical-edge pixel: |gx| above this percentile of |gx| ...
 EDGE_GX_OVER_GY = 2.0                   # ... and |gx| > 2|gy| (gradient within ~27 deg of horizontal)
 SLOPE_MAX_DEG = 12.0                    # shear scan over +-12 deg from vertical ...
 SLOPE_STEP_DEG = 0.5                    # ... in 0.5 deg steps
-RUN_CLOSE_FRAC_H = 7 / 1024             # vertical closing that bridges tiny gaps in a run (fraction of scan H)
+RUN_CLOSE_FRAC_H = 0.00684              # vertical closing bridges gaps in a run up to 0.7% of the scan's H: a
+                                        # speck or a dropped row, an order under the 6% shortest silhouette (A19)
 MIN_RUN_FRAC_H = 0.06                   # a silhouette run is at least 6% of H long (A19)
-NMS_HALF_WIDTH_FRAC_W = 4 / 1224        # greedy NMS suppresses +-this many scan columns (fraction of scan W)
+NMS_HALF_WIDTH_FRAC_W = 0.0033          # greedy NMS suppresses +-0.3% of the scan's W around a run: the same line's
+                                        # neighbouring slopes, an order under the 5% minimum bottle width (A18)
 
 MIN_WIDTH_FRAC_W = 0.05                 # the bottle is at least 5% of W (A18)
 MAX_NARROWING = 0.25                    # a pair never narrows by more than 25% over its shared rows
@@ -25,13 +28,16 @@ WIDTH_SPREAD_FREE = 0.10                # log-width spread across views that cos
 WIDTH_SPREAD_STEP = 0.05                # beyond it, every further 5% ...
 WIDTH_SPREAD_PENALTY = 3.0              # ... costs this much log-score per view
 
-REFINE_HALF_WINDOW_FRAC_W = 15 / 2448   # per-row edge search half-window around the coarse line
+REFINE_HALF_WINDOW_FRAC_W = 0.00613     # per-row silhouette search +-0.6% of W around the coarse line: a few times
+                                        # the half-resolution scan's error, an order under the 5% minimum bottle width
+REFINE_MIN_HALF_WINDOW_PX = 4           # ... but never under 4 px: the Sobel kernel plus the parabola's 3 samples
 REFINE_PEAK_FRAC = 0.4                  # outermost |gx| at least 40% of the window maximum
 REFINE_ROW_MARGIN_FRAC_H = 0.15         # rows searched beyond the coarse pair's shared rows
-ON_LINE_PX = 1.5                        # an edge point is on its line within 1.5 px
+STRAIGHT_RUN_ITERATIONS = 3             # line fit -> longest on-line stretch -> refit, this many times
+ON_LINE_PX = 1.5                        # a silhouette point is on its line within 1.5 px
 BAND_WINDOW_FRAC_H = 0.03               # sliding window for the straight-part test
 BAND_WINDOW_MIN_INLIERS = 0.5           # >= 50% of the window's rows on the line
-BAND_UNION_MARGIN_FRAC_H = 0.05         # the band stays within the edges' straight runs +- this
+BAND_UNION_MARGIN_FRAC_H = 0.05         # the band stays within the silhouettes' straight runs +- this
 BAND_TRIM = 0.03                        # band trimmed by 3% at each end
 EDGE_LOST_FRAC = 0.1                    # below the band, a silhouette is gone where its |gx| is under 10% of the band's
 MIN_BAND_FRAC_H = 0.06                  # silhouette band under 6% of H is an error
@@ -44,8 +50,9 @@ ROBUST_FIT_MIN_TOL_PX = 1.0
 DISTORTION_K_BOUND = 0.5                # k searched in [-0.5, 0.5] (r normalised by the half-diagonal) ...
 DISTORTION_K_BOUND_MARGIN = 0.01        # ... and an estimate within this of a bound is unreliable: k = 0
 DISTORTION_K_XTOL = 1e-4                # minimiser's tolerance on k
-DISTORTION_K_NEGLIGIBLE = 0.01          # |k| below this with no residual drop is a straight lens, not a failure:
-                                        # it moves the image corner by 1% of the half-diagonal, a silhouette far less
+DISTORTION_K_NEGLIGIBLE = 0.01          # |k| below this with no residual drop is a straight lens's genuine estimate,
+                                        # kept as measured, not a failure: it moves the image corner by 1% of the
+                                        # half-diagonal, a silhouette far less
 
 # ---------------------------------------------------------------- Solve geometry
 FALLBACK_F_FRAC = 1.2                   # f = 1.2 * max(W, H) when loop closure can't be solved
@@ -75,6 +82,13 @@ BOW_HALF_THETA = math.radians(45)       # lines followed over +-45 deg of each u
 BOW_STRIP_RADII = 0.12                  # column strip width (strips overlap by half)
 BOW_MAX_STEP_RADII = 0.06               # largest height step searched between neighbouring strips
 BOW_MIN_CORRELATION = 0.3               # a step counts only if the two profiles correlate at least this well
+BOW_BLUR_SIGMA_PX = 1.0                 # Gaussian blur before |gy|, in unrolled samples: pixel noise only
+BOW_MIN_STRIP_PX = 4                    # floors for a tiny unroll: strip width ...
+BOW_MIN_REACH_PX = 2                    # ... and step search reach
+BOW_MIN_ROWS_PER_REACH = 4              # a profile shorter than 4 reaches leaves too little to correlate: no bow
+BOW_MIN_STEPS = 5                       # fewer usable steps than this: no bow
+BOW_FIT_ITERATIONS = 3                  # robust line through the steps: refit this many times ...
+BOW_OUTLIER_MADS = 3.0                  # ... dropping steps more than 3 robust sigmas off (a gap in the print)
 MAX_PRINT_LINE_BOW_RADII = 0.02         # sagitta above 2% of the radius is a warning: about 5 deg of one view's
                                         # tilt error (a 3 deg error reads 0.012 on the synthetic render)
 
@@ -100,4 +114,3 @@ SSIM_SIGMA = 1.5                        # Wang et al.'s Gaussian SSIM window
 HIGH_PASS_SIGMA = 2.0                   # HFI-SSIM: I - GaussianBlur(I, sigma) (Qureshi et al.)
 STEP_BAND_PX = 3                        # seam step: mean colour of 3 px on either side of the seam
 SEAM_STRIP_RADII = 0.03                 # HFI-SSIM and sharpness in a strip +- this around the seam
-STEP_REFERENCE_PATHS = 9                # non-seam reference: the seam path moved 0.5-1.5 overlap widths into each view

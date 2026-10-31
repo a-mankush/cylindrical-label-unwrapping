@@ -4,8 +4,8 @@
     views = [render_view(truth, i, background) for i in range(4)]
     views, truth = render(taper_deg, background, scale)
 
-Scene (unit: the label radius r = 1). The world axis is +y, pointing down so h grows down like image
-rows, with its origin on the axis at the label's top edge. A surface point at world angle theta_w and
+Scene (unit: the body radius r = 1). The world axis is +y, pointing down so h grows down like image
+rows, with its origin on the axis at the print's top edge. A surface point at world angle theta_w and
 height h is (r(h) sin theta_w, h, -r(h) cos theta_w), with r(h) = 1 - tan(taper) (h - h_mid). That is
 straight for taper 0, and narrower toward the bottom otherwise. View i's camera sits at azimuth phi_i,
 distance D_i from the axis. It is pitched down by PITCH and yawed in place so the bottle is off-centre.
@@ -36,12 +36,12 @@ AZIMUTH = np.radians([0.0, 85.0, 182.0, 262.0]) # Δθ = 85, 97, 80, 98 deg: une
 DISTANCE = np.array([7.7, 7.4, 8.0, 7.85])      # camera distance / r
 YAW_PX = np.array([300.0, -150.0, 80.0, -250.0])  # wanted horizontal axis offset at full scale (px)
 AIM_DH = np.array([0.0, 0.03, -0.03, 0.015])    # aim-height jitter (radii)
-LABEL_H = 1.3                                   # label height / r
+PRINT_H = 1.3                                   # print height / r
 TEXTURE_PX = 700.0                              # texture px per radian and per radius
 SUPERSAMPLE = 2
 SEED = 12
 LID = (-0.32, -0.06, 0.97)                      # lid y range and radius; magenta like the sample's lid
-BODY = (-0.06, 1.65)                            # body y range; the label is [0, LABEL_H] within it
+BODY = (-0.06, 1.65)                            # body y range; the print is [0, PRINT_H] within it
 LIGHT = np.array([0.5, -0.6, -0.62]) / np.linalg.norm([0.5, -0.6, -0.62])   # fixed world light (Lambert)
 BACKGROUNDS = ("sample", "busy")
 
@@ -70,8 +70,8 @@ class GroundTruth:
     f: float
     taper_deg: float
     pitch_deg: float
-    label_h: float                      # label rows are h_label in [0, label_h]
-    texture: np.ndarray                 # the label, 2*pi*S wide (periodic in theta_w), label_h*S tall
+    print_h: float                      # the print's rows are h_label in [0, print_h]
+    texture: np.ndarray                 # the print, 2*pi*S wide (periodic in theta_w), print_h*S tall
     texture_px_per_unit: float          # S: texture px per radian and per radius
     views: tuple[ViewTruth, ...]
     delta_theta_deg: tuple[float, ...]  # pairs 1->2, 2->3, 3->4, 4->1
@@ -84,7 +84,7 @@ def scene(taper_deg: float = 0.0, scale: float = 1.0, seed: int = SEED) -> Groun
     views = tuple(_view_truth(i, f, width, height, scale) for i in range(4))
     dtheta = tuple(float(np.degrees(np.mod(AZIMUTH[(i + 1) % 4] - AZIMUTH[i], 2 * np.pi))) for i in range(4))
     return GroundTruth(width=width, height=height, f=f, taper_deg=taper_deg, pitch_deg=math.degrees(PITCH),
-                       label_h=LABEL_H, texture=make_texture(seed), texture_px_per_unit=TEXTURE_PX,
+                       print_h=PRINT_H, texture=make_texture(seed), texture_px_per_unit=TEXTURE_PX,
                        views=views, delta_theta_deg=dtheta)
 
 
@@ -118,11 +118,11 @@ def render_view(truth: GroundTruth, i: int, background: str = "sample", seed: in
         theta_w = np.mod(np.arctan2(p[0], -p[2]) + vt.azimuth, 2 * np.pi)
         h = p[1]
         colour = np.zeros((uu.size, 3), np.float32)
-        on_label = (surface == 4) & (h >= 0) & (h < truth.label_h)
-        if on_label.any():
-            colour[on_label] = _bilinear(tex, theta_w[on_label] * truth.texture_px_per_unit,
-                                         h[on_label] * truth.texture_px_per_unit)
-        colour[(surface == 4) & ~on_label] = PLAIN_BODY_BGR
+        on_print = (surface == 4) & (h >= 0) & (h < truth.print_h)
+        if on_print.any():
+            colour[on_print] = _bilinear(tex, theta_w[on_print] * truth.texture_px_per_unit,
+                                         h[on_print] * truth.texture_px_per_unit)
+        colour[(surface == 4) & ~on_print] = PLAIN_BODY_BGR
         colour[surface == 3] = ANNULUS_BGR
         colour[(surface == 1) | (surface == 2)] = LID_BGR
         normal = np.stack([np.sin(theta_w), np.zeros_like(h), -np.cos(theta_w)])   # world normal of the walls
@@ -136,10 +136,10 @@ def render_view(truth: GroundTruth, i: int, background: str = "sample", seed: in
 
 
 def make_texture(seed: int = SEED) -> np.ndarray:
-    """A text-heavy label, 2*pi*S wide and LABEL_H*S tall, periodic in theta_w: nothing is drawn across
+    """A text-heavy print, 2*pi*S wide and PRINT_H*S tall, periodic in theta_w: nothing is drawn across
     the wrap, so the texture has no discontinuity at theta_w = 0 (the prototype's did)."""
     rng = np.random.default_rng(seed)
-    tw, th = round(2 * np.pi * TEXTURE_PX), round(LABEL_H * TEXTURE_PX)
+    tw, th = round(2 * np.pi * TEXTURE_PX), round(PRINT_H * TEXTURE_PX)
     tex = np.full((th, tw, 3), (235, 240, 245), np.uint8)
     words = ("NATURAL CREAMY ROASTED PEANUT BUTTER PROTEIN FIBRE SALT NET WT FAMILY SIZE INGREDIENTS ENERGY "
              "FAT SUGARS SODIUM SERVING KCAL 100g BATCH BEST BEFORE MADE IN STORE COOL DRY PLACE ORGANIC").split()
@@ -183,7 +183,7 @@ def _view_truth(i: int, f: float, width: int, height: int, scale: float) -> View
     y0 = np.array([0.0, 1.0, 0.0])                        # the axis, down
     z1 = math.cos(PITCH) * z0 + math.sin(PITCH) * y0      # forward, pitched down
     y1 = math.cos(PITCH) * y0 - math.sin(PITCH) * z0
-    target = np.array([0.0, LABEL_H / 2 + AIM_DH[i], 0.0])
+    target = np.array([0.0, PRINT_H / 2 + AIM_DH[i], 0.0])
     centre = target - z1 * DISTANCE[i] / math.cos(PITCH)  # horizontal distance to the axis = DISTANCE[i]
     psi = -math.atan(YAW_PX[i] * scale / f)               # yaw left moves the bottle right
     z2 = math.cos(psi) * z1 + math.sin(psi) * x0
@@ -192,7 +192,7 @@ def _view_truth(i: int, f: float, width: int, height: int, scale: float) -> View
     # world (x0, y0, z0) at the camera's height and azimuth is the camera model's (e, a, b) frame
     pose = CylinderPose(a=R @ y0, b=R @ z0, e=R @ x0, d=float(DISTANCE[i]), f=f, cx=width / 2, cy=height / 2)
     return ViewTruth(pose=pose, azimuth=float(phi), h_offset=float(centre[1]),
-                     tilt_deg=math.degrees(math.asin(-pose.a[2])))
+                     tilt_deg=math.degrees(pose.tilt))
 
 
 def _ray_hits(o: np.ndarray, q: np.ndarray, k: float):
@@ -201,7 +201,7 @@ def _ray_hits(o: np.ndarray, q: np.ndarray, k: float):
     n = q.shape[1]
     best = np.full(n, np.inf)
     surface = np.zeros(n, np.int8)
-    h_mid = LABEL_H / 2
+    h_mid = PRINT_H / 2
 
     def wall(r0, c, y0, y1, sid):                          # r(y) = r0 + c y
         A = q[0] ** 2 + q[2] ** 2 - c * c * q[1] ** 2
