@@ -78,20 +78,31 @@ class Geometry:
     direction: str = FORWARD
     line_bow_px: list[float] = field(default_factory=list)   # per view: sagitta of the print's lines over +-45 deg
     topology: str = CLOSED_LOOP
+    phi_start: float = 0.0                 # label angle of the first column: view 1's centre, or the open strip's crop
     warnings: list[Warning] = field(default_factory=list)
     aligned_views: list[np.ndarray] = field(default_factory=list, repr=False)   # the unrolls the pairs were fitted on
 
     def label_grid(self) -> tuple[np.ndarray, np.ndarray]:
-        """Label angle (columns, [0, 2*pi) from view 1's centre) and label height (rows)."""
-        step = 1.0 / self.px_per_radian
-        return np.arange(0, 2 * np.pi, step), np.arange(self.h_range[0], self.h_range[1], step)
+        """Label angle (columns, 360 deg from phi_start) and label height (rows)."""
+        return _label_grid(self.phi_start, self.h_range, self.px_per_radian)
 
     def view_coords(self, k: int) -> tuple[np.ndarray, np.ndarray]:
-        """View k's own (theta, h) at every label sample, theta wrapped to [-pi, pi)."""
+        """View k's own (theta, h) at every label sample. On a closed loop theta is wrapped to [-pi, pi);
+        on an open strip it is not, so view 4 never reaches round to view 1's side."""
         phi, h = self.label_grid()
-        theta = (phi[None, :] - self.placements[k] + np.pi) % (2 * np.pi) - np.pi
+        theta = _view_theta(phi, self.placements[k], self.topology)
         alpha, beta = self.height_maps[k]
         return np.broadcast_to(theta, (len(h), len(phi))), np.broadcast_to(((h - beta) / alpha)[:, None], (len(h), len(phi)))
+
+
+def _label_grid(phi_start: float, h_range: tuple[float, float], px_per_radian: float):
+    step = 1.0 / px_per_radian
+    return phi_start + np.arange(0, 2 * np.pi, step), np.arange(h_range[0], h_range[1], step)
+
+
+def _view_theta(phi: np.ndarray, placement: float, topology: str) -> np.ndarray:
+    theta = phi[None, :] - placement
+    return (theta + np.pi) % (2 * np.pi) - np.pi if topology == CLOSED_LOOP else theta
 
 
 @dataclass
@@ -126,12 +137,18 @@ def solve_geometry(located: Located) -> Geometry:
     if not solved:
         warnings.append(Warning(STAGE, "no focal length in [0.5, 3] * max(W, H) closes the loop; using the fallback "
                                        "1.2 * max(W, H) px, no tilt correction", f))
-    if pairs[3].inliers < C.MIN_INLIERS:
-        warnings.append(Warning(STAGE, "few RANSAC inliers on the last-to-first pair", pairs[3].inliers))
     if abs(delta) > C.MAX_TILT_CORRECTION:
         warnings.append(Warning(STAGE, "tilt correction is implausibly large (deg)", math.degrees(delta)))
 
-    placements, height_maps = _place(pairs, sigma)
+    wrap_failure = _wrap_pair_failure(pairs[3], sigma)
+    topology = CLOSED_LOOP if wrap_failure is None else OPEN_STRIP
+    placements, height_maps = _place(pairs if topology == CLOSED_LOOP else pairs[:3], sigma)
+    phi_start = 0.0
+    if topology == OPEN_STRIP:
+        # the strip runs from view 1's usable edge to view 4's (about 385 deg on the sample); crop the middle 360
+        phi_start = (placements[0] + placements[3]) / 2 - np.pi
+        warnings.append(Warning(STAGE, f"the last-to-first pair fails the geometry checks ({wrap_failure[0]}); "
+                                       f"the label is an open strip cropped to 360 deg", wrap_failure[1]))
 
     bands = aligned.bands
     tops = [alpha * h0 + beta for (alpha, beta), (h0, _) in zip(height_maps, bands)]
@@ -150,7 +167,7 @@ def solve_geometry(located: Located) -> Geometry:
     return Geometry(f=f, tilt_correction=delta, poses=poses, pairs=pairs, placements=placements,
                     height_maps=height_maps, h_range=h_range, px_per_radian=px_per_radian,
                     direction=FORWARD if sigma > 0 else REVERSED, line_bow_px=line_bow,
-                    topology=CLOSED_LOOP, warnings=warnings, aligned_views=aligned.views)
+                    topology=topology, phi_start=phi_start, warnings=warnings, aligned_views=aligned.views)
 
 
 # ---------------------------------------------------------------- 1. pairwise alignment in unrolled space
@@ -313,10 +330,10 @@ def _place(pairs: list[PairAlignment], sigma: int) -> tuple[list[float], list[tu
     are 4 equations for Theta_2..4, solved by least squares, which spreads the loop residual evenly over all
     four seams. Heights the same way: h_b = s*h_a + dh at one label point gives
         ln alpha_b - ln alpha_a = -ln s,   beta_b - beta_a = -alpha_a * dh / s,
-    the scale product and height drift spread over all four seams too. Without 4->1 (an open strip) the 3
-    equations are exact: the views are chained 1 -> 2 -> 3 -> 4.
+    the scale product and height drift spread over all four seams too. Given only 1->2, 2->3 and 3->4 (an open
+    strip) the 3 equations are exact: the views are chained 1 -> 2 -> 3 -> 4.
     """
-    use = pairs if len(pairs) == 4 else pairs[:3]
+    use = pairs
     rows = []
     for p in use:
         r = np.zeros(3)                       # unknowns: views 2, 3, 4
@@ -334,6 +351,17 @@ def _place(pairs: list[PairAlignment], sigma: int) -> tuple[list[float], list[tu
     alpha = np.exp(solve([-math.log(p.s) for p in use]))
     beta = solve([-alpha[p.a] * p.dh / p.s for p in use])
     return [float(t) for t in theta], [(float(a), float(b)) for a, b in zip(alpha, beta)]
+
+
+def _wrap_pair_failure(pair: PairAlignment, sigma: int) -> tuple[str, float] | None:
+    """Why the 4->1 pair can't close the loop (reason, measured value), or None when it can."""
+    if pair.inliers < C.MIN_INLIERS or not math.isfinite(pair.dtheta):
+        return f"fewer than {C.MIN_INLIERS} RANSAC inliers", pair.inliers
+    if np.sign(pair.dtheta) != sigma:
+        return "its angle step turns the other way (deg)", math.degrees(pair.dtheta)
+    if abs(pair.s - 1) > C.MAX_SCALE_ERROR:
+        return f"vertical scale s outside {1 - C.MAX_SCALE_ERROR:.2f}-{1 + C.MAX_SCALE_ERROR:.2f}", pair.s
+    return None
 
 
 # ---------------------------------------------------------------- 4. geometry checks

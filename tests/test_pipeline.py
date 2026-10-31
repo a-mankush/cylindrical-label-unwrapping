@@ -194,3 +194,26 @@ def test_closed_loop_spreads_the_loop_residual_evenly_over_all_four_seams(sample
     assert residuals == pytest.approx([loop_residual / 4] * 4, abs=1e-6)
     label = sample_result.label
     assert label.shape[1] == pytest.approx(2 * np.pi * report["geometry"]["px_per_radian"], abs=1)   # 360 deg once
+
+
+def test_a_failed_last_to_first_pair_gives_an_open_strip_cropped_to_360_deg_and_a_warning(sample_views, sample_result):
+    """Break 4->1 by turning upside down the part of view 1 that only view 4 also sees
+    (the bottle's left side, theta < about -25 deg); 1->2 sees the right side and is untouched."""
+    sil = sample_result.report()["views"][0]["silhouette"]
+    y0, y1 = sil["band"]
+    x_left = round(sil["left"]["a"] * (y0 + y1) / 2 + sil["left"]["b"])
+    half_width = sil["half_width_px"]
+    view1 = sample_views[0].copy()
+    x0, x1 = x_left + 8, round(x_left + 0.6 * half_width)
+    view1[y0:y1, x0:x1] = view1[y0:y1, x0:x1][::-1]
+
+    result = run([view1] + sample_views[1:])
+    report = result.report()
+    assert report["geometry"]["topology"] == "open strip"
+    assert any("open strip" in w["message"] for w in report["warnings"])
+    residuals = _seam_residuals_deg(report)[:3]
+    assert residuals == pytest.approx([0, 0, 0], abs=1e-6)          # chained 1 -> 2 -> 3 -> 4
+    label = result.label
+    assert label.shape[1] == pytest.approx(2 * np.pi * report["geometry"]["px_per_radian"], abs=1)
+    covered = label.max(axis=(0, 2)) > 0
+    assert covered.all()
