@@ -53,6 +53,7 @@ class Result:
                                 band=list(sil.band), residual_px=list(sil.residual_px), bow_px=list(sil.bow_px),
                                 half_width_px=sil.half_width),
                 distance_radii=g.poses[i].d,
+                tilt_deg=math.degrees(math.asin(-g.poses[i].a[2])),   # the axis' tilt; look-down is negative
                 placement_deg=math.degrees(g.placements[i]),
                 height_map=dict(alpha=alpha, beta=beta),
             ))
