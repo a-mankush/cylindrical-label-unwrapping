@@ -1,6 +1,8 @@
-# Bottle unroll
+# Cylindrical label unwrapping
 
-Unrolls the label of a cylindrical bottle from a **sample** of 4 ordered **views** into one seamless **unrolled label**: the bottle's **body** flattened into a rectangle, with the angle around the axis running horizontally and the height along it running vertically. The vocabulary is defined in [GLOSSARY.md](GLOSSARY.md).
+Unwraps the printed label of a cylindrical object (a bottle, can or jar) from 4 photos taken around it into one flat, seamless 360° image. Lens distortion, focal length and camera pose are solved from the photos themselves, with no calibration target. It is developed and validated on a bottle sample and on a synthetic cylinder with exact ground truth.
+
+The pipeline (Python package `bottle_unroll`) unrolls the label of a cylindrical bottle from a **sample** of 4 ordered **views** into one seamless **unrolled label**: the bottle's **body** flattened into a rectangle, with the angle around the axis running horizontally and the height along it running vertically. The vocabulary is defined in [GLOSSARY.md](GLOSSARY.md).
 
 ## 1. Result
 
