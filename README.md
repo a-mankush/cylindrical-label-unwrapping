@@ -2,7 +2,15 @@
 
 Turns 4 photos taken around a bottle, can or jar into one flat, seamless 360° image of its label. There's no calibration target: lens distortion, focal length and camera pose are all solved from the photos.
 
+**Input:** 4 photos taken around the jar. The label curves away from the camera, so the text squeezes and bends toward the edges.
+
+![The 4 input photos, cropped around the jar](docs/img/inputs.jpg)
+
+**Output:** the whole label as one flat, seamless 360° image, with straight, readable text and no visible seams.
+
 ![Unwrapped 360° label](outputs/sample/unrolled_label.png)
+
+<sub>Inputs are cropped here for display. The originals (2448 × 2048) are in [samples/](samples/).</sub>
 
 ## How it works
 
