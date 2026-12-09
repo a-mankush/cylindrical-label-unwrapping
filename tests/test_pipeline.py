@@ -57,7 +57,7 @@ def test_plumb_line_undistortion_straightens_the_8_silhouettes(sample_result):
     assert not any(w["stage"] == "locate" for w in report["warnings"])
 
 
-@pytest.mark.xfail(strict=True, reason="documented limitation (README 6, outputs/validation.md): view 3's right "
+@pytest.mark.xfail(strict=True, reason="documented limitation (docs/method.md 6, outputs/validation.md): view 3's right "
                    "silhouette bows 0.70 px over the plumb-line fit's rows and 0.97 px over the longer band re-found "
                    "on the undistorted view (same curvature, sagitta grows with the span squared)")
 def test_every_silhouette_bows_less_than_0_7_px_after_undistortion(sample_result):
@@ -171,7 +171,7 @@ def test_focal_length_and_tilt_correction_are_solved_from_loop_closure_and_heigh
     assert not any(w["stage"] == "solve_geometry" for w in report["warnings"])
 
 
-@pytest.mark.xfail(strict=True, reason="documented limitation (README 6, outputs/validation.md): s for 2->3 is "
+@pytest.mark.xfail(strict=True, reason="documented limitation (docs/method.md 6, outputs/validation.md): s for 2->3 is "
                    "0.9962, 0.38 % from 1; the distance re-read after the tilt correction (needed for the tapered "
                    "P7) moves it past the reference's 0.25 %")
 def test_every_vertical_scale_is_within_a_quarter_percent_of_1(sample_result):

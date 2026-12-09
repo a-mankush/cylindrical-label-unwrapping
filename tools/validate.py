@@ -2,7 +2,7 @@
 
     uv run python -m tools.validate [--case NAME ...] [--scale S] [--out table.md]
 
-The README embeds outputs/validation.md, written by `--out outputs/validation.md` (about 20 minutes).
+docs/method.md summarises outputs/validation.md, written by `--out outputs/validation.md` (about 20 minutes).
 
 Each case builds its 4 views in memory, deterministically (fixed seeds). It runs them through
 bottle_unroll.run, the pipeline's one seam, and turns the result into checks, each a measured value

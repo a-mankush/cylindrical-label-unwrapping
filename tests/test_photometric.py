@@ -66,7 +66,7 @@ def test_every_seam_reports_the_fixed_metrics_and_the_chosen_variant_has_less_gh
         assert chosen[seam]["hfi_ssim"] > baseline[seam]["hfi_ssim"]
 
 
-@pytest.mark.xfail(strict=True, reason="documented limitation (README 3, 6): at 3->4 the chosen step ratio is 0.89 "
+@pytest.mark.xfail(strict=True, reason="documented limitation (docs/method.md 3, 6): at 3->4 the chosen step ratio is 0.89 "
                    "against the baseline's 0.80; the feather averages two views over the overlap and softens the "
                    "print there, which lowers its step wherever it is measured")
 def test_the_chosen_variant_has_a_lower_seam_step_ratio_than_the_baseline_at_every_seam(sample_result):
